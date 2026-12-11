@@ -89,16 +89,18 @@ RUN groupadd --system flash \
 
 WORKDIR /app
 
-# 依赖层独立复制：业务代码变更不会触发依赖重装，构建更快、层更省
-COPY --from=deps /app/.venv /app/.venv
-COPY backend/ ./
+# 依赖层独立复制：业务代码变更不会触发依赖重装，构建更快、层更省。
+# 属主用 --chown 在 COPY 阶段直接落定：事后 chown -R /app 会触发 overlay 的
+# copy-up，把整个 .venv 复制成新的一层（实测多出 ~75MB 压缩体积）。
+COPY --chown=flash:flash --from=deps /app/.venv /app/.venv
+COPY --chown=flash:flash backend/ ./
 # 前端构建产物注入：dist 必须在启动时存在，否则 SPA 500
-COPY --from=frontend /web/dist ./app/static
-COPY scripts/entrypoint.sh /entrypoint.sh
+COPY --chown=flash:flash --from=frontend /web/dist ./app/static
+COPY --chown=flash:flash scripts/entrypoint.sh /entrypoint.sh
 
 RUN chmod 0755 /entrypoint.sh \
  && mkdir -p /data/uploads /data/logs \
- && chown -R flash:flash /app /data
+ && chown flash:flash /data
 
 LABEL org.opencontainers.image.title="FlashTrip" \
       org.opencontainers.image.description="瞬旅 FlashTrip · AI 旅行规划" \
