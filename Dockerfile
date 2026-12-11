@@ -31,11 +31,12 @@ RUN pnpm build \
  && test -f /web/dist/index.html
 
 # ---------------------------------------------------------------- deps
-# 与 runtime 用同一基础镜像，保证 .venv 与解释器 ABI 完全一致；
-# 只把 uv 二进制拷进来做安装，uv 本身不会进入最终镜像。
+# 与 runtime 用同一基础镜像，保证 .venv 与解释器 ABI 完全一致。
+# uv 通过 pip 安装：不再依赖 uv 官方镜像内部的文件路径
+# （python3.12-bookworm-slim 变体的 uv 在 /usr/local/bin，distroless 变体才在 /uv，
+#   写死路径会导致 COPY --from 报 "/uv": not found）。
 FROM python:3.12-slim-bookworm AS deps
 ARG PIP_INDEX_URL
-COPY --from=ghcr.io/astral-sh/uv:python3.12-bookworm-slim /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -43,6 +44,12 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     PIP_DEFAULT_TIMEOUT=60 \
     PIP_RETRIES=5
+
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+      python -m pip install --no-cache-dir --disable-pip-version-check --index-url "$PIP_INDEX_URL" "uv>=0.6,<1"; \
+    else \
+      python -m pip install --no-cache-dir --disable-pip-version-check "uv>=0.6,<1"; \
+    fi
 
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
