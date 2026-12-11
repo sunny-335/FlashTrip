@@ -69,7 +69,7 @@ jobs:
       - name: Read app version
         id: version
         run: |
-          VERSION=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' backend/app/__init__.py | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          VERSION=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' backend/app/__init__.py 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
           if [ -z "$VERSION" ]; then echo "无法从 backend/app/__init__.py 解析 __version__" >&2; exit 1; fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "minor=${VERSION%.*}" >> "$GITHUB_OUTPUT"
