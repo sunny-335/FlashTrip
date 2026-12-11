@@ -146,6 +146,8 @@ const switcher = useMapSwitch({
     applied.value = { style: target.style, coord: target.coord }
     activeProviderId = target.providerId
     mapStore.select(target.providerId)
+    // 切底图后坐标系可能变化，让下一次 syncItems 必定重建一次
+    syncSignature = ''
   },
 })
 
@@ -183,12 +185,31 @@ function onPoiAdded(item: PlanItem): void {
   window.setTimeout(() => { notice.value = '' }, 2600)
 }
 
+let syncSignature = ''
+let syncFrame = 0
+
+/** 签名：id + 坐标。内容没变就跳过整批 marker 重建，避免拖拽时反复重绘。 */
+function itemsSignature(list: MapItemLike[]): string {
+  let s = ''
+  for (const it of list) s += `${it.id}:${it.lng ?? ''},${it.lat ?? ''};`
+  return s
+}
+
 function syncItems(): void {
   if (!mapInstance || !styleReady.value || switcher.switching.value) return
-  const coord = applied.value?.coord ?? 'WGS84'
-  const pts = toOverlayMarkers(props.items)
-  refreshRouteData(mapInstance, pts, coord)
-  rebuildMarkers(pts, coord)
+  // 同一帧内多次触发只跑一次（拖拽会高频改动 items）
+  if (syncFrame) return
+  syncFrame = requestAnimationFrame(() => {
+    syncFrame = 0
+    if (!mapInstance || !styleReady.value || switcher.switching.value) return
+    const signature = itemsSignature(props.items)
+    if (signature === syncSignature) return
+    syncSignature = signature
+    const coord = applied.value?.coord ?? 'WGS84'
+    const pts = toOverlayMarkers(props.items)
+    refreshRouteData(mapInstance, pts, coord)
+    rebuildMarkers(pts, coord)
+  })
 }
 
 watch(() => props.items, syncItems)
@@ -271,6 +292,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   for (const t of resizeTimers) window.clearTimeout(t)
   resizeTimers = []
+  if (syncFrame) cancelAnimationFrame(syncFrame)
+  syncFrame = 0
   resizeObserver?.disconnect()
   resizeObserver = null
   for (const mk of domMarkers) mk.remove()

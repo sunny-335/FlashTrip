@@ -2,6 +2,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api } from '@/lib/api'
+import { clearAuthCache } from '@/router'
 
 export interface User {
   id: string
@@ -26,6 +27,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const u = await api.post<User>('/auth/login', { username, password })
       user.value = u
+      clearAuthCache()
       return u
     } finally {
       loading.value = false
@@ -37,6 +39,7 @@ export const useAuthStore = defineStore('auth', () => {
       await api.post('/auth/logout')
     } finally {
       user.value = null
+      clearAuthCache()
     }
   }
 
@@ -55,6 +58,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function setPassword(newPassword: string): Promise<User> {
     const u = await api.post<User>('/auth/set-password', { new_password: newPassword })
     user.value = u
+    clearAuthCache()
     return u
   }
 

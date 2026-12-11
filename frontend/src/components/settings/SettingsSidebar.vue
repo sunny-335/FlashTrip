@@ -4,7 +4,7 @@
  * 选中态为青绿左边框 + 浅底，不使用渐变；分组与图标在此内聚维护。
  */
 import {
-  Sun, Eye, Bot, MapPinned, CloudSun, Mail, ShieldCheck, Archive, HardDrive, Users,
+  Sun, Eye, Bot, MapPinned, CloudSun, Mail, ShieldCheck, Archive, HardDrive, Users, Package,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 
@@ -45,6 +45,7 @@ const groups: SidebarGroup[] = [
       { key: 'storage', label: '对象存储', icon: HardDrive },
       { key: 'account', label: '账户与安全', icon: ShieldCheck },
       { key: 'backup', label: '备份', icon: Archive },
+      { key: 'about', label: '版本与更新', icon: Package },
     ],
   },
 ]

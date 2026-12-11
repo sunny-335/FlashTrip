@@ -16,7 +16,8 @@ from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.response import ok
 from app.models.config import UserPreferences
-from app.services import backup_service, install_service as svc, mail_service, weather_service
+from app.services import backup_service, mail_service, update_service, weather_service
+from app.services import install_service as svc
 
 router = APIRouter(tags=["settings"])
 
@@ -110,3 +111,20 @@ def rotate_secret(
 ):
     _assert_unlocked()
     return ok(svc.rotate_secret(db), request_id=getattr(request.state, "request_id", ""))
+
+
+@router.get("/settings/update-check")
+def update_check(
+    request: Request,
+    force: bool = False,
+    user=Depends(require_permission("trip:settings")),
+):
+    """检查是否有新版本，并返回预填好的 Docker 更新命令。
+
+    结果在服务端缓存 10 分钟；force=true 可强制刷新（设置页「重新检查」）。
+    远端不可达时 error 字段给出原因，前端降级提示，不抛 500。
+    """
+    return ok(
+        update_service.check_update(force=force),
+        request_id=getattr(request.state, "request_id", ""),
+    )

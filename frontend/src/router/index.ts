@@ -68,13 +68,36 @@ export function clearStatusCache() {
   statusPending = null
 }
 
+/** 登录态缓存：避免每次路由切换都请求 /auth/me（页面切换卡顿的主要来源之一）。 */
+const AUTH_TTL_MS = 60_000
+let authCache: { ok: boolean; at: number } | null = null
+let authPending: Promise<boolean> | null = null
+
 async function isAuthenticated(): Promise<boolean> {
-  try {
-    const resp = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
-    return resp.ok
-  } catch {
-    return false
-  }
+  // 守卫会在每次路由切换时调用；没有缓存就等于每次跳转都多一次网络往返，
+  // 页面切换会明显变慢。这里短期缓存（默认 60s），登录/登出时主动失效。
+  const now = Date.now()
+  if (authCache && now - authCache.at < AUTH_TTL_MS) return authCache.ok
+  if (authPending) return authPending
+  authPending = (async () => {
+    try {
+      const resp = await fetch('/api/v1/auth/me', { credentials: 'same-origin' })
+      authCache = { ok: resp.ok, at: Date.now() }
+      return resp.ok
+    } catch {
+      // 网络异常不缓存，避免一次抖动把用户登出
+      return false
+    } finally {
+      authPending = null
+    }
+  })()
+  return authPending
+}
+
+/** 登录 / 登出 / 修改会话后调用，保证守卫拿到最新登录态。 */
+export function clearAuthCache() {
+  authCache = null
+  authPending = null
 }
 
 router.beforeEach(async (to) => {

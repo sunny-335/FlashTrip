@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     TZ: str = "Asia/Shanghai"
     VERSION: str = "0.1.0"
+    # 版本更新检测：镜像名与仓库可被环境变量覆盖，便于自建 / 镜像站场景
+    IMAGE: str = "ghcr.io/sunny-335/flashtrip"
+    UPDATE_REPO: str = "sunny-335/FlashTrip"
+    # 容器内监听端口：更新命令里的 -p 映射以它为容器侧端口
+    PORT: int = 8000
 
 
 @lru_cache

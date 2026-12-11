@@ -166,41 +166,46 @@ async function sendWeatherAdvice() {
 </script>
 
 <template>
-  <div class="border-b border-border bg-card px-3 py-2">
-    <div class="flex flex-wrap items-center gap-2">
-      <div class="mr-auto min-w-0">
+  <div class="shrink-0 border-b border-border bg-card px-3 py-2">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <!-- 标题区独占一块，提示语超长时按行截断，不再把右侧按钮挤成两行错位 -->
+      <div class="mr-auto min-w-[9rem] max-w-full flex-1">
         <h1 class="truncate text-sm font-semibold">{{ props.title || '行程规划' }}</h1>
-        <p class="text-[11px] text-muted-foreground">拖拽排序 · 点击卡片修改 · Ctrl+S 保存 · Ctrl+Z 撤销 · 离开自动保存</p>
+        <p class="truncate text-[11px] text-muted-foreground" title="拖拽排序 · 点击卡片修改 · Ctrl+S 保存 · Ctrl+Z 撤销 · 离开自动保存">
+          拖拽排序 · 点卡片改 · <span class="hidden sm:inline">Ctrl+S 保存 · Ctrl+Z 撤销 · </span>离开自动保存
+        </p>
       </div>
-      <Button variant="outline" size="sm" :disabled="!dnd.canUndo.value || dnd.busy.value" @click="dnd.undoLast">
-        <Undo2 class="h-3.5 w-3.5" /> 撤销
-      </Button>
-      <Button variant="outline" size="sm" @click="addDay"><CalendarPlus class="h-3.5 w-3.5" /> 添加一天</Button>
-      <Button variant="outline" size="sm" :disabled="routePoints.length < 2" @click="routeOpen = true"><Route class="h-3.5 w-3.5" /> 最优路线</Button>
-      <Button variant="outline" size="sm" :disabled="weatherBusy" @click="weatherAdvice">
-        <Loader2 v-if="weatherBusy" class="h-3.5 w-3.5 animate-spin" />
-        <CloudSun v-else class="h-3.5 w-3.5" />
-        天气与出行建议
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        :disabled="!exportReady || exporting"
-        :title="exportReady ? '导出 PDF 行程册' : '导出模块尚未就绪'"
-        @click="run('pdf')"
-      >
-        <Loader2 v-if="exporting" class="h-3.5 w-3.5 animate-spin" />
-        <FileDown v-else class="h-3.5 w-3.5" /> 导出 PDF
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        :disabled="!exportReady || exporting"
-        :title="exportReady ? '导出 ICS 日历' : '导出模块尚未就绪'"
-        @click="run('ics')"
-      >
-        <CalendarClock class="h-3.5 w-3.5" /> 导出 ICS
-      </Button>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <Button variant="outline" size="sm" :disabled="!dnd.canUndo.value || dnd.busy.value" @click="dnd.undoLast">
+          <Undo2 class="h-3.5 w-3.5" /> 撤销
+        </Button>
+        <Button variant="outline" size="sm" @click="addDay"><CalendarPlus class="h-3.5 w-3.5" /> 添加一天</Button>
+        <Button variant="outline" size="sm" :disabled="routePoints.length < 2" @click="routeOpen = true"><Route class="h-3.5 w-3.5" /> 最优路线</Button>
+        <Button variant="outline" size="sm" :disabled="weatherBusy" @click="weatherAdvice">
+          <Loader2 v-if="weatherBusy" class="h-3.5 w-3.5 animate-spin" />
+          <CloudSun v-else class="h-3.5 w-3.5" />
+          天气建议
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="!exportReady || exporting"
+          :title="exportReady ? '导出 PDF 行程册' : '导出模块尚未就绪'"
+          @click="run('pdf')"
+        >
+          <Loader2 v-if="exporting" class="h-3.5 w-3.5 animate-spin" />
+          <FileDown v-else class="h-3.5 w-3.5" /> PDF
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="!exportReady || exporting"
+          :title="exportReady ? '导出 ICS 日历' : '导出模块尚未就绪'"
+          @click="run('ics')"
+        >
+          <CalendarClock class="h-3.5 w-3.5" /> ICS
+        </Button>
+      </div>
     </div>
     <p v-if="dnd.error.value" class="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-[11px] text-destructive">
       {{ dnd.error.value }}

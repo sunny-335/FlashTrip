@@ -257,9 +257,11 @@ watch(() => props.tripId, () => { void refresh() })
 </script>
 
 <template>
+  <!-- 高度用 --app-header-h 与实际顶栏对齐；dvh 比 vh 更准（避开移动端地址栏），
+       并统一裁掉溢出，避免内容滑到顶栏下方造成「顶部重合」 -->
   <div :class="isMobile
-    ? 'flex min-h-[calc(100vh-3.5rem)] flex-col'
-    : 'flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden'">
+    ? 'flex min-h-[calc(100dvh-var(--app-header-h))] flex-col'
+    : 'flex h-[calc(100dvh-var(--app-header-h))] flex-col overflow-hidden'">
     <PlanToolbar :trip-id="tripId" :title="title" @request-delete-trip="emit('requestDeleteTrip')" />
 
     <div v-if="loadError" class="border-b border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">

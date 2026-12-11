@@ -50,7 +50,8 @@ async function logout() {
     导致行程详情等整屏页面出现多余滚动条。
   -->
   <div class="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground">
-    <header v-if="!ui.isMobile" class="sticky top-0 z-30 h-14 shrink-0 border-b border-border bg-card/90 backdrop-blur">
+    <!-- 顶栏用不透明背景：半透明 + backdrop-blur 会让滚动内容透出，视觉上像「顶部重合」 -->
+    <header v-if="!ui.isMobile" class="sticky top-0 z-40 h-14 shrink-0 border-b border-border bg-card">
       <TripNavCenter v-if="isTrip" />
       <div v-else class="relative mx-auto grid h-full max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center px-5">
         <RouterLink to="/dashboard" class="flex w-fit items-center gap-2 font-semibold tracking-tight">
@@ -70,7 +71,7 @@ async function logout() {
     </header>
 
     <!-- 行程详情在手机端隐藏主导航后，保留返回与行程设置入口。 -->
-    <div v-if="ui.isMobile && isTrip" class="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between border-b border-border bg-card/95 px-3 backdrop-blur">
+    <div v-if="ui.isMobile && isTrip" class="sticky top-0 z-40 flex h-12 shrink-0 items-center justify-between border-b border-border bg-card px-3">
       <button class="flex min-h-11 items-center gap-1 text-sm text-muted-foreground" @click="router.push('/trips')">
         <ArrowLeft class="size-4" /> 返回
       </button>

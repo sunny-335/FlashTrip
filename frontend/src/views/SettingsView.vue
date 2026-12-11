@@ -19,6 +19,7 @@ import PeopleSettings from '@/components/settings/PeopleSettings.vue'
 import MailSettings from '@/components/settings/MailSettings.vue'
 import WeatherSettings from '@/components/settings/WeatherSettings.vue'
 import BackupSettings from '@/components/settings/BackupSettings.vue'
+import SettingsSectionAbout from '@/components/settings/SettingsSectionAbout.vue'
 
 const toastStore = useToastStore()
 const active = ref('appearance')
@@ -35,6 +36,7 @@ const componentsByKey: Record<string, Component> = {
   storage: StorageSettings,
   account: SettingsSectionAccount,
   backup: BackupSettings,
+  about: SettingsSectionAbout,
 }
 const current = computed(() => componentsByKey[active.value] ?? SettingsSectionAppearance)
 

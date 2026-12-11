@@ -64,6 +64,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 版本号唯一来源：backend/app/__init__.py 的 __version__
+      # 开发期按 0.x.y 递增（如 0.1.0）；镜像标签同时产出精确版与浮动次版本
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(grep -oE '__version__[[:space:]]*=[[:space:]]*"[^"]+"' backend/app/__init__.py | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          if [ -z "$VERSION" ]; then echo "无法从 backend/app/__init__.py 解析 __version__" >&2; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "minor=${VERSION%.*}" >> "$GITHUB_OUTPUT"
+          echo "镜像版本: $VERSION"
+
       - name: Probe fastest mirrors
         id: mirrors
         run: sh scripts/mirror_probe.sh
@@ -84,10 +95,11 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE_NAME }}
+          # 语义化版本标签：0.1.0（精确，不可变）+ 0.1（浮动次版本）+ latest
+          # 不再使用 sha-xxxx 这类不可读标签
           tags: |
-            type=ref,event=branch
-            type=ref,event=tag
-            type=sha,format=short
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=${{ steps.version.outputs.minor }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
       - name: Build and push
@@ -99,6 +111,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
             APT_MIRROR=${{ steps.mirrors.outputs.apt_mirror }}
             PIP_INDEX_URL=${{ steps.mirrors.outputs.pip_index_url }}
             NPM_REGISTRY=${{ steps.mirrors.outputs.npm_registry }}

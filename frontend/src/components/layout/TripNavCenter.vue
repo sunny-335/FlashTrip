@@ -247,31 +247,43 @@ async function setCurrent() {
 </script>
 
 <template>
-  <div class="relative mx-auto grid h-full w-full max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center px-3 sm:px-5">
-    <button class="z-10 flex w-fit shrink-0 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/trips')">
+  <!--
+    单行 flex：返回贴左 → 七个 tab 居中 → 分享/设置贴右。
+    不再用 max-w 居中容器（超宽屏会在左侧留出大片空白，看起来「返回」不靠左），
+    也不再用 absolute 居中导航（会脱流，与左侧按钮在小窗口下互相压盖）。
+  -->
+  <div class="flex h-full w-full items-center gap-1 px-2 sm:px-4">
+    <button
+      class="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      @click="router.push('/trips')"
+    >
       <ArrowLeft class="h-4 w-4" /> <span class="hidden sm:inline">返回</span>
     </button>
-    <!-- 导航以视口中线为基准，左右功能区宽度变化不再推偏 tab -->
-    <nav class="nav-scroll absolute left-1/2 flex max-w-[calc(100%-12rem)] -translate-x-1/2 items-center gap-1 whitespace-nowrap">
-      <RouterLink
-        v-for="tab in tabs"
-        :key="tab.name"
-        :to="{ name: tab.name, params: { tripId } }"
-        class="shrink-0 rounded-full px-3 py-1.5 text-sm transition-all"
-        :class="route.name === tab.name
-          ? 'cover-gradient font-medium text-primary-foreground shadow-sm'
-          : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-      >{{ tab.label }}</RouterLink>
+
+    <!-- nav 可横向滚动；内层 mx-auto 在放得下时居中、放不下时退化为左对齐并可滚动 -->
+    <nav class="nav-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1">
+      <div class="mx-auto flex items-center gap-1 whitespace-nowrap">
+        <RouterLink
+          v-for="tab in tabs"
+          :key="tab.name"
+          :to="{ name: tab.name, params: { tripId } }"
+          class="shrink-0 rounded-full px-3 py-1.5 text-sm transition-all"
+          :class="route.name === tab.name
+            ? 'cover-gradient font-medium text-primary-foreground shadow-sm'
+            : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
+        >{{ tab.label }}</RouterLink>
+      </div>
     </nav>
-    <div class="z-10 flex shrink-0 items-center justify-self-end gap-1">
-      <button class="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted" @click="shareOpen = true">分享</button>
+
+    <div class="flex shrink-0 items-center gap-1">
+      <button class="rounded-full border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted" @click="shareOpen = true">分享</button>
       <button
-        class="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted sm:px-3"
+        class="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted sm:px-3"
         title="行程设置"
         @click="openDialog"
       >
         <Settings2 class="h-3.5 w-3.5" />
-        <span>行程设置</span>
+        <span class="hidden sm:inline">行程设置</span>
       </button>
     </div>
   </div>

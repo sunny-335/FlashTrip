@@ -53,8 +53,16 @@
   --shadow-pop: 0 10px 30px rgba(14, 159, 142, .20);
   --gradient-brand: linear-gradient(135deg, #0e9f8e 0%, #14b8a6 50%, #2dd4bf 100%);
   --gradient-soft: linear-gradient(135deg, rgba(14, 159, 142, .12), rgba(45, 212, 191, .06));
+  /* 应用顶栏高度：与 AppShell 实际顶栏一一对应，供全屏页（如行程规划）算高度，
+     避免各页各写 calc(100vh - 3.5rem) 与真实顶栏高度不一致而出现滚动/重合 */
+  --app-header-h: 3.5rem;
   /* 底部安全区：配合 viewport-fit=cover 避开 iOS 手势条 */
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 手机端行程详情用的是 h-12 的返回栏，高度随之收窄 */
+@media (max-width: 768px) {
+  :root { --app-header-h: 3rem; }
 }
 
 .dark {
@@ -87,11 +95,7 @@
   /* 防横向溢出：用 clip 而非 hidden，避免破坏 sticky 顶栏 */
   html, body { max-width: 100%; overflow-x: clip; }
   body {
-    background:
-      radial-gradient(1100px 560px at 82% -12%, rgba(14, 159, 142, .10), transparent 60%),
-      radial-gradient(820px 480px at -8% 108%, rgba(45, 212, 191, .08), transparent 55%),
-      var(--background);
-    background-attachment: fixed;
+    background-color: var(--background);
     color: var(--foreground);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
       "Microsoft YaHei", "Noto Sans SC", sans-serif;
@@ -100,11 +104,22 @@
     /* 主题切换时的柔和过渡 */
     transition: background-color .2s ease, color .2s ease;
   }
-  .dark body {
+  /* 氛围光用固定定位的伪元素承载：只合成一次，滚动时不再整屏重绘
+     （background-attachment: fixed 在滚动时开销极大，是页面卡顿的常见来源） */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(1100px 560px at 82% -12%, rgba(14, 159, 142, .10), transparent 60%),
+      radial-gradient(820px 480px at -8% 108%, rgba(45, 212, 191, .08), transparent 55%);
+  }
+  .dark body::before {
     background:
       radial-gradient(1100px 560px at 82% -12%, rgba(43, 187, 166, .12), transparent 60%),
-      radial-gradient(820px 480px at -8% 108%, rgba(127, 224, 207, .06), transparent 55%),
-      var(--background);
+      radial-gradient(820px 480px at -8% 108%, rgba(127, 224, 207, .06), transparent 55%);
   }
   h1, h2, h3 { letter-spacing: -0.02em; font-weight: 650; }
   ::selection { background: rgba(14, 159, 142, .22); color: var(--foreground); }
