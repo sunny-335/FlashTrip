@@ -135,7 +135,7 @@ function openTrip(id: string) {
               已排 {{ overview.planned_count }} / {{ overview.item_count }} 个条目，{{ overview.days_count }} 天行程，{{ overview.geocoded_count }} 个地点已定位。
             </p>
             <!-- 人数 / 儿童 / 家庭摘要 -->
-            <div v-if="peopleSummary" class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-foreground">
+            <div v-if="peopleSummary" class="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-accent/40 px-3 py-2 text-xs text-accent-foreground">
               <Users class="h-3.5 w-3.5 text-primary" />
               <span>{{ peopleSummary }}</span>
               <Baby v-if="focusTrip.has_children" class="ml-1 h-3.5 w-3.5 text-primary" />

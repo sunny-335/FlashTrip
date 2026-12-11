@@ -808,11 +808,22 @@ def _validate_install(payload: InstallIn) -> None:
         if preset is None:
             raise AppError(ErrorCode.VALIDATION, f"未知地图供应商：{p.id}")
         map_provider_keys[p.id] = p.key
+    # 任意已启用且瓦片需要密钥的供应商缺失密钥都必须阻断安装（不仅限默认底图），
+    # 否则该底图运行时会白屏。连通性探测可跳过，但密钥不能省略。
+    for p in payload.map_providers:
+        preset = map_presets.get(p.id)
+        if not p.enabled or preset is None or not preset.get("needsTileKey"):
+            continue
+        if not (p.key or "").strip():
+            raise AppError(
+                ErrorCode.VALIDATION,
+                f"地图供应商 {p.id} 需要配置 token/key；连通性探测可以跳过，但安装必须配置密钥",
+            )
     # 安装使用的默认底图必须有可用瓦片密钥；连通性探测可跳过，不代表密钥可省略。
     if selected_map.get("needsTileKey") and not map_provider_keys.get(payload.map_default_provider_id, "").strip():
         raise AppError(
             ErrorCode.VALIDATION,
-            f"地图供应商 {payload.map_default_provider_id} 需要配置 token/key；可以跳过连通性探测，但安装必须配置密钥",
+            f"地图供应商 {payload.map_default_provider_id} 需要配置 token/key；连通性探测可以跳过，但安装必须配置密钥",
         )
     # 探测真实连通性；PostgreSQL 目标库不存在时在此自动创建
     test_database(DbTestIn(

@@ -53,6 +53,9 @@ const tripId = computed(() => String(route.params.tripId ?? ''))
 const container = ref<HTMLElement | null>(null)
 let mapInstance: MlMap | null = null
 let domMarkers: MlMarker[] = []
+/** 地图尺寸自愈：清理 setTimeout / ResizeObserver，避免卸载后残留。 */
+let resizeTimers: number[] = []
+let resizeObserver: ResizeObserver | null = null
 let markerEls: Record<string, HTMLElement> = {}
 let currentMarkers: OverlayMarker[] = []
 /** 当前已应用到画布的 provider id：避免 select() 回写时重复触发 watch 切换。 */
@@ -190,6 +193,28 @@ function syncItems(): void {
 
 watch(() => props.items, syncItems)
 
+/**
+ * 地图尺寸自愈：Vite 代码分割下 maplibre 的 CSS 可能晚于 JS 注入，
+ * 导致 `.maplibregl-canvas-container` 初始高度为 0、地图渲染空白。
+ * 连续多帧 + 延时主动 resize 覆盖 CSS 任意延迟注入时机，
+ * 再用 ResizeObserver 兜底窗口 / 布局变化，保证画布始终与容器同步。
+ */
+function scheduleResizeRecovery(map: MlMap): void {
+  const el = map.getContainer()
+  const safeResize = () => {
+    if (!mapInstance || mapInstance !== map) return
+    try { mapInstance.resize() } catch { /* 地图已销毁，忽略 */ }
+  }
+  requestAnimationFrame(() => requestAnimationFrame(safeResize))
+  for (const delay of [120, 300, 600, 1000]) {
+    resizeTimers.push(window.setTimeout(safeResize, delay))
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(safeResize)
+    resizeObserver.observe(el)
+  }
+}
+
 onMounted(async () => {
   await mapStore.load()
   if (!container.value) return
@@ -216,6 +241,8 @@ onMounted(async () => {
       attributionControl: {},
     })
     mapInstance.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    // 修复 CSS 晚注入导致的画布空白：主动触发尺寸自愈
+    scheduleResizeRecovery(mapInstance)
     // 首次 style.load 完成（MapLibre 的 load 事件）后再登记路线图层与 marker
     mapInstance.on('load', () => {
       if (!mapInstance) return
@@ -242,6 +269,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  for (const t of resizeTimers) window.clearTimeout(t)
+  resizeTimers = []
+  resizeObserver?.disconnect()
+  resizeObserver = null
   for (const mk of domMarkers) mk.remove()
   domMarkers = []
   mapInstance?.remove()

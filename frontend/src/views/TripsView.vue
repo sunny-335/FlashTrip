@@ -172,21 +172,7 @@ function peopleText(t: TripCard): string {
       </div>
     </div>
 
-    <!-- 单一筛选入口，避免列表顶部与底部重复。 -->
-    <div class="flex flex-wrap items-center justify-center gap-2 border-t border-border pt-4">
-      <span class="text-xs text-muted-foreground">按状态筛选</span>
-      <div class="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
-        <button
-          v-for="t in tabs"
-          :key="t.k"
-          class="min-h-9 rounded-md px-3 text-xs transition-colors"
-          :class="filter === t.k ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
-          @click="setFilter(t.k)"
-        >{{ t.t }}</button>
-      </div>
-    </div>
-
-    <!-- 人数 / 儿童 / 家庭说明 -->
+    <!-- 人数 / 儿童 / 家庭说明（筛选入口已统一在页面顶部标题旁） -->
     <p class="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
       <Users class="h-3 w-3" /> 参加人数
       <Baby class="ml-1 h-3 w-3" /> 儿童
