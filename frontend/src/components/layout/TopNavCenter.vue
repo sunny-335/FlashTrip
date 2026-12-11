@@ -21,9 +21,9 @@ const items = [
       v-for="item in items"
       :key="item.path"
       :to="item.path"
-      class="shrink-0 rounded-lg px-3 py-1.5 text-sm transition-colors sm:px-4"
+      class="shrink-0 rounded-full px-3.5 py-1.5 text-sm transition-all sm:px-4"
       :class="active.startsWith(item.path)
-        ? 'bg-secondary font-medium text-foreground'
+        ? 'cover-gradient font-medium text-primary-foreground shadow-sm'
         : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
     >
       {{ item.label }}

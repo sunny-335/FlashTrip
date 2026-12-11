@@ -89,16 +89,17 @@ async function logout() {
     </main>
 
     <!-- 手机端底部导航栏 -->
-    <nav v-if="showBottomNav" class="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card/95 backdrop-blur">
+    <nav v-if="showBottomNav" class="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-border/70 bg-card/95 shadow-[0_-4px_20px_rgba(16,24,20,.06)] backdrop-blur">
       <RouterLink
         v-for="item in bottomItems"
         :key="item.path"
         :to="item.path"
-        class="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors"
-        :class="isBottomActive(item.path) ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
+        class="relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors"
+        :class="isBottomActive(item.path) ? 'font-medium text-primary' : 'text-muted-foreground hover:text-foreground'"
       >
         <component :is="item.icon" class="h-5 w-5" />
         {{ item.label }}
+        <span v-if="isBottomActive(item.path)" class="absolute bottom-1 h-1 w-1 rounded-full bg-primary"></span>
       </RouterLink>
     </nav>
 

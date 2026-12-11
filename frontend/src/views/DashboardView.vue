@@ -76,15 +76,15 @@ function openTrip(id: string) {
 
 <template>
   <div class="mx-auto max-w-[1200px] space-y-5 px-5 py-6">
-    <div class="flex items-center justify-between">
+    <div class="flex items-end justify-between gap-3">
       <div>
-        <h1 class="text-lg font-semibold">仪表盘</h1>
-        <p class="mt-0.5 text-xs text-muted-foreground">行程概览与最近动态</p>
+        <h1 class="text-2xl font-bold tracking-tight">仪表盘</h1>
+        <p class="mt-1 text-sm text-muted-foreground">行程概览与最近动态</p>
       </div>
       <Button size="sm" @click="router.push('/trips')"><Plus class="h-3.5 w-3.5" /> 管理行程</Button>
     </div>
 
-    <div v-if="error" class="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">{{ error }}</div>
+    <div v-if="error" class="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">{{ error }}</div>
     <div v-if="loading" class="py-16 text-center text-sm text-muted-foreground">正在加载行程数据…</div>
 
     <template v-else-if="!tripStore.trips.length">
@@ -100,12 +100,12 @@ function openTrip(id: string) {
     <template v-else>
       <!-- 统计卡片 -->
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Card v-for="s in stats" :key="s.label" class="flex items-center gap-3">
-          <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
+        <Card v-for="s in stats" :key="s.label" class="card-hover flex items-center gap-3">
+          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl cover-gradient text-primary-foreground pop-shadow">
             <component :is="s.icon" class="h-4 w-4" />
           </span>
           <div>
-            <p class="text-lg font-semibold leading-tight">{{ s.value }}</p>
+            <p class="text-xl font-bold leading-tight">{{ s.value }}</p>
             <p class="text-[11px] text-muted-foreground">{{ s.label }}</p>
           </div>
         </Card>

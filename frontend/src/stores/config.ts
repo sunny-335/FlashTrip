@@ -8,11 +8,20 @@ export interface WizardStep {
   label: string
   done: boolean
 }
+/** 运行环境探测：容器内 127.0.0.1 指向容器自身，需引导改用宿主机地址。 */
+export interface WizardEnv {
+  in_container: boolean
+  /** 容器默认路由的宿主机网桥网关 IP（Linux），可能为空。 */
+  gateway: string
+  /** host.docker.internal 是否可解析（Docker Desktop）。 */
+  host_docker_internal: boolean
+}
 export interface WizardStatus {
   installed: boolean
   unlocked: boolean
   steps: WizardStep[]
   version: string
+  env?: WizardEnv
 }
 
 // ---- AI 供应商预设：base_url 可覆盖；模型名一律来自 /models 或手填，绝不硬编码 ----

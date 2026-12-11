@@ -257,9 +257,9 @@ async function setCurrent() {
         v-for="tab in tabs"
         :key="tab.name"
         :to="{ name: tab.name, params: { tripId } }"
-        class="shrink-0 rounded-lg px-3 py-1.5 text-sm transition-colors"
+        class="shrink-0 rounded-full px-3 py-1.5 text-sm transition-all"
         :class="route.name === tab.name
-          ? 'bg-secondary font-medium text-foreground'
+          ? 'cover-gradient font-medium text-primary-foreground shadow-sm'
           : 'text-muted-foreground hover:bg-muted hover:text-foreground'"
       >{{ tab.label }}</RouterLink>
     </nav>

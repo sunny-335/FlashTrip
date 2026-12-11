@@ -27,20 +27,26 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex min-h-screen items-start justify-center bg-background px-4 py-10 text-foreground">
-    <div class="w-full max-w-2xl">
-      <div class="mb-6 flex items-center gap-2.5">
-        <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground">瞬</span>
+  <div class="relative min-h-screen overflow-hidden px-4 py-10 text-foreground">
+    <!-- 装饰背景光斑 -->
+    <div class="pointer-events-none absolute inset-0 -z-10">
+      <div class="blob -left-24 -top-24 h-80 w-80 bg-primary/30"></div>
+      <div class="blob -right-20 top-1/3 h-96 w-96 bg-teal-300/25"></div>
+    </div>
+
+    <div class="mx-auto w-full max-w-2xl">
+      <div class="mb-7 flex items-center gap-3">
+        <span class="flex h-11 w-11 items-center justify-center rounded-2xl cover-gradient text-lg font-bold text-primary-foreground pop-shadow">瞬</span>
         <div>
-          <h1 class="text-base font-semibold leading-tight">瞬旅 FlashTrip</h1>
+          <h1 class="text-lg font-semibold leading-tight tracking-tight">瞬旅 FlashTrip</h1>
           <p class="text-xs text-muted-foreground">首次启动 · 安装向导{{ version ? ` · v${version}` : '' }}</p>
         </div>
       </div>
 
-      <div v-if="checking" class="rounded-lg border border-border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
+      <div v-if="checking" class="glass-panel rounded-2xl border border-border/50 p-10 text-center text-sm text-muted-foreground shadow-xl">
         正在检查安装状态…
       </div>
-      <div v-else class="rounded-lg border border-border bg-card p-6 shadow-sm">
+      <div v-else class="glass-panel rounded-2xl border border-border/50 p-6 shadow-xl sm:p-8">
         <InstallWizard />
       </div>
       <p class="mt-4 text-center text-[11px] text-muted-foreground">

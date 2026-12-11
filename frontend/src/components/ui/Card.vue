@@ -5,7 +5,7 @@ withDefaults(defineProps<{ padded?: boolean }>(), { padded: true })
 </script>
 
 <template>
-  <div :class="cn('rounded-lg border border-border bg-card shadow-sm', padded && 'p-4')">
+  <div :class="cn('rounded-xl border border-border/70 bg-card soft-shadow', padded && 'p-4')">
     <slot />
   </div>
 </template>

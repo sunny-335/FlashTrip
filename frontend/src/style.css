@@ -28,7 +28,7 @@
 }
 
 :root {
-  --radius: 0.75rem;
+  --radius: 1rem;
   --background: #fafaf8;
   --foreground: #1c211f;
   --card: #ffffff;
@@ -48,6 +48,11 @@
   --border: #e4e8e5;
   --input: #e4e8e5;
   --ring: #0e9f8e;
+  /* 现代质感：柔和分层阴影 + 品牌渐变，供卡片 / 按钮 / 封面复用 */
+  --shadow-card: 0 1px 2px rgba(16, 24, 20, .05), 0 6px 20px rgba(16, 24, 20, .06);
+  --shadow-pop: 0 10px 30px rgba(14, 159, 142, .20);
+  --gradient-brand: linear-gradient(135deg, #0e9f8e 0%, #14b8a6 50%, #2dd4bf 100%);
+  --gradient-soft: linear-gradient(135deg, rgba(14, 159, 142, .12), rgba(45, 212, 191, .06));
   /* 底部安全区：配合 viewport-fit=cover 避开 iOS 手势条 */
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -72,6 +77,8 @@
   --border: #2c342f;
   --input: #2c342f;
   --ring: #2bbba6;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .35);
+  --shadow-pop: 0 10px 30px rgba(43, 187, 166, .25);
 }
 
 @layer base {
@@ -80,17 +87,30 @@
   /* 防横向溢出：用 clip 而非 hidden，避免破坏 sticky 顶栏 */
   html, body { max-width: 100%; overflow-x: clip; }
   body {
-    background: var(--background);
+    background:
+      radial-gradient(1100px 560px at 82% -12%, rgba(14, 159, 142, .10), transparent 60%),
+      radial-gradient(820px 480px at -8% 108%, rgba(45, 212, 191, .08), transparent 55%),
+      var(--background);
+    background-attachment: fixed;
     color: var(--foreground);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
       "Microsoft YaHei", "Noto Sans SC", sans-serif;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     /* 主题切换时的柔和过渡 */
     transition: background-color .2s ease, color .2s ease;
   }
-  h1, h2, h3 { letter-spacing: -0.015em; }
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+  .dark body {
+    background:
+      radial-gradient(1100px 560px at 82% -12%, rgba(43, 187, 166, .12), transparent 60%),
+      radial-gradient(820px 480px at -8% 108%, rgba(127, 224, 207, .06), transparent 55%),
+      var(--background);
+  }
+  h1, h2, h3 { letter-spacing: -0.02em; font-weight: 650; }
+  ::selection { background: rgba(14, 159, 142, .22); color: var(--foreground); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--primary) 30%, var(--border)); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--primary) 50%, var(--border)); background-clip: padding-box; }
 }
 
 /* 顶部主导航 / 行程七 tab：窄屏横向滚动，隐藏滚动条且不撑破布局 */
@@ -127,4 +147,37 @@
 }
 @media (min-width: 1025px) {
   .nav-scroll { scroll-padding-inline: 1rem; }
+}
+
+/* ===== 现代质感工具类：卡片悬浮 / 毛玻璃 / 渐变文字 / 装饰光斑 ===== */
+.card-hover {
+  transition: transform .25s cubic-bezier(.2,.7,.2,1), box-shadow .25s ease, border-color .25s ease;
+}
+.card-hover:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-card);
+  border-color: color-mix(in oklab, var(--primary) 35%, var(--border));
+}
+.glass-panel {
+  background: color-mix(in oklab, var(--card) 78%, transparent);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+.text-gradient {
+  background: var(--gradient-brand);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.cover-gradient { background-image: var(--gradient-brand); }
+.soft-shadow { box-shadow: var(--shadow-card); }
+.pop-shadow { box-shadow: var(--shadow-pop); }
+/* 装饰光斑：用于 hero / 空状态，纯装饰不可交互 */
+.blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(56px);
+  opacity: .55;
+  pointer-events: none;
+  z-index: 0;
 }

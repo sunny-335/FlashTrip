@@ -8,7 +8,6 @@ import { CalendarDays, MapPin, Plus, Pencil, Trash2, Users, Baby, Home } from 'l
 import { formatDate } from '@/lib/utils'
 import { api, ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
-import Badge from '@/components/ui/Badge.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import TripFormDialog from '@/components/trip/TripFormDialog.vue'
@@ -145,27 +144,30 @@ function peopleText(t: TripCard): string {
       <div
         v-for="t in cards"
         :key="t.id"
-        class="flex flex-col rounded-lg border border-border bg-card shadow-sm transition hover:border-primary/50 hover:shadow-md"
+        class="card-hover group flex flex-col overflow-hidden rounded-xl border border-border/70 bg-card soft-shadow"
       >
-        <button class="flex-1 p-4 text-left" @click="openTrip(t.id)">
-          <div class="flex items-start justify-between gap-2">
-            <h3 class="truncate text-sm font-medium group-hover:text-primary">{{ t.title }}</h3>
-            <Badge :variant="t.status === 'completed' ? 'secondary' : 'outline'">
-              {{ statusLabel[t.status] ?? t.status }}
-            </Badge>
+        <!-- 渐变封面条：目的地大字 + 状态胶囊 -->
+        <div class="cover-gradient relative flex h-24 w-full items-end p-4">
+          <div class="absolute inset-0 bg-[radial-gradient(circle_at_15%_20%,rgba(255,255,255,.28),transparent_55%)]"></div>
+          <div class="relative flex items-center gap-1.5 text-white">
+            <MapPin class="h-5 w-5 shrink-0" />
+            <span class="truncate text-lg font-bold drop-shadow-sm">{{ t.destination || '即将出发' }}</span>
           </div>
-          <p v-if="t.destination" class="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
-            <MapPin class="h-3.5 w-3.5" /> {{ t.destination }}
-          </p>
-          <p class="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
+          <span class="absolute right-3 top-3 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur">
+            {{ statusLabel[t.status] ?? t.status }}
+          </span>
+        </div>
+        <button class="flex-1 p-4 text-left" @click="openTrip(t.id)">
+          <h3 class="truncate text-base font-semibold transition-colors group-hover:text-primary">{{ t.title }}</h3>
+          <p class="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
             <CalendarDays class="h-3.5 w-3.5" />
             {{ formatDate(t.start_date) }} — {{ formatDate(t.end_date) }}
           </p>
-          <p class="mt-2 flex items-center gap-1 text-xs text-muted-foreground">
+          <p class="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
             <Users class="h-3.5 w-3.5" /> {{ peopleText(t) }}
           </p>
         </button>
-        <div class="flex justify-end gap-1.5 border-t border-border px-3 py-2">
+        <div class="flex justify-end gap-1.5 border-t border-border/70 px-3 py-2">
           <Button variant="outline" size="sm" @click="openEdit(t.id)"><Pencil class="h-3.5 w-3.5" /> 编辑</Button>
           <Button variant="ghost" size="sm" class="text-destructive hover:bg-destructive/10 hover:text-destructive" @click="deleteTarget = t"><Trash2 class="h-3.5 w-3.5" /> 删除</Button>
         </div>

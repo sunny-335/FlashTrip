@@ -7,7 +7,7 @@
  * - Redis：同页配置地址、端口、密码与库序号，可留空不启用。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { Database, CheckCircle2, Server } from 'lucide-vue-next'
+import { AlertTriangle, Database, CheckCircle2, Server } from 'lucide-vue-next'
 import { ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
@@ -17,6 +17,25 @@ import { useConfigStore, type InstallIn, type WizardProbe } from '@/stores/confi
 
 const props = defineProps<{ form: InstallIn; probe: WizardProbe }>()
 const cfg = useConfigStore()
+const env = computed(() => cfg.status?.env)
+/** 判断是否为回环地址：容器内 127.0.0.1 指向容器自身，连不到宿主机。 */
+function isLoopback(h: string): boolean {
+  const v = (h || '').trim().toLowerCase()
+  return v === '127.0.0.1' || v === 'localhost' || v === '::1' || v.startsWith('127.')
+}
+/** 容器环境下推荐的宿主机可达地址。 */
+const suggestedHost = computed(() => {
+  const e = env.value
+  if (!e?.in_container) return ''
+  if (e.host_docker_internal) return 'host.docker.internal'
+  return e.gateway || '172.17.0.1'
+})
+function useSuggestedHost(target: 'db' | 'redis') {
+  const h = suggestedHost.value
+  if (!h) return
+  if (target === 'db') props.form.db_host = h
+  else props.form.redis_host = h
+}
 const testing = ref(false)
 const redisTesting = ref(false)
 const kind = ref<'sqlite' | 'postgresql'>('sqlite')
@@ -132,6 +151,11 @@ onMounted(() => {
         <div class="space-y-1.5">
           <label class="text-xs font-medium">数据库地址 <span class="text-destructive">*</span></label>
           <Input v-model="form.db_host" placeholder="例如 db.example.com 或 192.168.1.10" />
+          <div v-if="env?.in_container && isLoopback(form.db_host)" class="flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span class="flex-1">容器内 <span class="font-mono">127.0.0.1</span> 指向容器自身，连不到宿主机上的 PostgreSQL。</span>
+            <button type="button" class="shrink-0 rounded bg-amber-600 px-1.5 py-0.5 font-medium text-white hover:bg-amber-700" @click="useSuggestedHost('db')">改用 {{ suggestedHost }}</button>
+          </div>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">端口</label>
@@ -185,6 +209,11 @@ onMounted(() => {
         <div class="space-y-1.5">
           <label class="text-xs font-medium">Redis 地址</label>
           <Input v-model="form.redis_host" placeholder="例如 127.0.0.1" />
+          <div v-if="env?.in_container && isLoopback(form.redis_host)" class="flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+            <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span class="flex-1">容器内 <span class="font-mono">127.0.0.1</span> 指向容器自身，连不到宿主机上的 Redis。</span>
+            <button type="button" class="shrink-0 rounded bg-amber-600 px-1.5 py-0.5 font-medium text-white hover:bg-amber-700" @click="useSuggestedHost('redis')">改用 {{ suggestedHost }}</button>
+          </div>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">端口</label>

@@ -8,8 +8,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
+import socket
+import struct
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,6 +58,79 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 # 供应商配置里所有可能承载密钥的字段：脱敏时一律剔除，只回布尔标记
 _SECRET_FIELDS = ("key_enc", "api_key_enc", "token_enc", "key", "api_key", "token")
+
+
+# ------------------------------------------------------------ 容器环境探测
+# 用户常把宿主机上的 PostgreSQL / Redis 地址填成 127.0.0.1，但应用跑在 Docker
+# 容器里时，容器内的 127.0.0.1 指向容器自身而非宿主机，必然连不上。这里统一
+# 探测容器环境与宿主机可达地址，在连通性失败时给出明确指引。
+
+def _running_in_container() -> bool:
+    """判断当前进程是否运行在容器内（Docker / containerd / k8s / lxc）。"""
+    if os.path.exists("/.dockerenv"):
+        return True
+    try:
+        with open("/proc/1/cgroup", encoding="utf-8") as f:
+            data = f.read()
+        return any(k in data for k in ("docker", "containerd", "kubepods", "/lxc/"))
+    except OSError:
+        return False
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").strip().lower().strip("[]")
+    return h in {"127.0.0.1", "localhost", "::1", "0.0.0.0"} or h.startswith("127.")
+
+
+def _detect_host_gateway() -> str:
+    """从容器内读取默认路由的网关 IP（Linux /proc/net/route，小端 hex）。
+    失败返回空串。用于提示用户把 127.0.0.1 换成宿主机网桥网关。"""
+    try:
+        with open("/proc/net/route", encoding="utf-8") as f:
+            next(f, None)  # 跳过表头
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 3 and parts[1] == "00000000":  # destination = default
+                    gw_hex = parts[2]
+                    if gw_hex and gw_hex != "00000000":
+                        return socket.inet_ntoa(struct.pack("<L", int(gw_hex, 16)))
+                    break
+    except (OSError, ValueError, struct.error):
+        pass
+    return ""
+
+
+def host_suggestion() -> dict:
+    """容器环境下访问宿主机的建议地址，供向导前端在填 127.0.0.1 时提示。"""
+    if not _running_in_container():
+        return {"in_container": False, "gateway": "", "host_docker_internal": False}
+    gateway = _detect_host_gateway()
+    hdi = False
+    try:
+        socket.gethostbyname("host.docker.internal")
+        hdi = True
+    except OSError:
+        hdi = False
+    return {"in_container": True, "gateway": gateway, "host_docker_internal": hdi}
+
+
+def _loopback_hint(host: str) -> str:
+    """host 为回环地址且在容器内时返回中文提示，否则空串。"""
+    if not (_running_in_container() and _is_loopback_host(host)):
+        return ""
+    sug = host_suggestion()
+    candidates: list[str] = []
+    if sug["host_docker_internal"]:
+        candidates.append("host.docker.internal")
+    if sug["gateway"]:
+        candidates.append(sug["gateway"])
+    if not candidates:
+        candidates.append("宿主机实际 IP（Linux 默认网桥网关通常为 172.17.0.1）")
+    return (
+        "当前应用运行在容器中，容器内的 127.0.0.1 / localhost 指向容器自身而非宿主机，"
+        f"无法连到宿主机上的服务。请把地址改为：{' 或 '.join(candidates)}"
+        "（若数据库/Redis 也部署在容器中，请改用对应容器名或同一 Docker 网络下的服务名）。"
+    )
 
 
 def _cfg_providers(section: Any) -> list[dict]:
@@ -344,6 +420,7 @@ def test_database(payload: DbTestIn) -> dict:
         )
     if not url:
         raise AppError(ErrorCode.DB_CONNECT_FAILED, "数据库连接串为空")
+    effective_host = (payload.host or "").strip() or (urlsplit(url).hostname or "")
     if url.startswith("postgres") and db_name:
         _ensure_pg_database(url, db_name)
     kwargs: dict[str, Any] = {"pool_pre_ping": True}
@@ -365,7 +442,11 @@ def test_database(payload: DbTestIn) -> dict:
         return {"ok": True, "dialect": dialect, "version": str(version or "")}
     except Exception as exc:  # noqa: BLE001  错误消息可能含连接串，只记录类型
         log.warning("wizard.db_test_failed", error=type(exc).__name__)
-        raise AppError(ErrorCode.DB_CONNECT_FAILED, f"数据库连接失败：{type(exc).__name__}") from exc
+        msg = f"数据库连接失败：{type(exc).__name__}"
+        hint = _loopback_hint(effective_host)
+        if hint:
+            msg += "。" + hint
+        raise AppError(ErrorCode.DB_CONNECT_FAILED, msg) from exc
     finally:
         engine.dispose()
 
@@ -381,6 +462,7 @@ def test_redis(payload: RedisTestIn) -> dict:
         )
     if not url:
         return {"ok": True, "enabled": False, "message": "未配置 Redis（可跳过）"}
+    effective_host = (payload.host or "").strip() or (urlsplit(url).hostname or "")
     try:
         import redis
 
@@ -390,7 +472,11 @@ def test_redis(payload: RedisTestIn) -> dict:
         return {"ok": bool(pong), "enabled": True}
     except Exception as exc:  # noqa: BLE001
         log.warning("wizard.redis_test_failed", error=type(exc).__name__)
-        raise AppError(ErrorCode.DB_CONNECT_FAILED, f"Redis 连接失败：{type(exc).__name__}") from exc
+        msg = f"Redis 连接失败：{type(exc).__name__}"
+        hint = _loopback_hint(effective_host)
+        if hint:
+            msg += "。" + hint
+        raise AppError(ErrorCode.DB_CONNECT_FAILED, msg) from exc
 
 
 def test_ai(payload: AiTestIn) -> dict:
@@ -484,6 +570,7 @@ def wizard_status() -> dict:
         "unlocked": unlocked,
         "steps": [{"key": key, "label": label, "done": installed} for key, label in step_defs],
         "version": __version__,
+        "env": host_suggestion(),
     }
 
 
