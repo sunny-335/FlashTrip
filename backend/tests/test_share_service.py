@@ -17,10 +17,12 @@ from app.models.booking import Booking
 from app.models.expense import Expense
 from app.models.moment import Moment
 from app.models.packing import PackingItem, PackingList
+from app.models.plan import PlanItem
 from app.models.share import ShareLink
 from app.models.transport import Transport
 from app.models.trip import Trip
 from app.services import share_service as ss
+from app.services.map.coord import wgs84_to_gcj02
 
 
 @pytest.fixture()
@@ -125,3 +127,47 @@ def test_view_count_and_list_shapes(db, trip):
     items = ss.list_shares(db, "t1")
     assert items
     assert all("token" not in item and "token_hash" not in item for item in items)
+
+
+def test_public_view_route_coords_and_map_config(db, trip):
+    """公开视图必须带坐标（含 coord_system 原样标记）与匿名可加载的底图配置，
+    前端据此归一化 + 按底图坐标系转换后绘制连线与标记。"""
+    g_lng, g_lat = wgs84_to_gcj02(116.407, 39.904)
+    db.add(PlanItem(id="i1", trip_id="t1", title="故宫", type="place",
+                    day_id="d1", sort_key="a", lng=116.397, lat=39.918,
+                    coord_system="WGS84"))
+    db.add(PlanItem(id="i2", trip_id="t1", title="天安门", type="place",
+                    day_id="d1", sort_key="b", lng=g_lng, lat=g_lat,
+                    coord_system="GCJ02"))
+    # 待规划池（day_id 为空）排在末尾
+    db.add(PlanItem(id="i3", trip_id="t1", title="鸟巢", type="place",
+                    day_id=None, sort_key="a", lng=116.397, lat=39.993,
+                    coord_system="WGS84"))
+    # 无坐标的项不进入路线
+    db.add(PlanItem(id="i4", trip_id="t1", title="备注", type="note",
+                    day_id="d1", sort_key="c", lng=None, lat=None))
+    db.commit()
+
+    view = ss.public_view(db, ss.create_share(db, "t1")["token"])
+
+    items = view["plan_items"]
+    assert [i["id"] for i in items] == ["i1", "i2", "i3"]
+    assert items[0]["coord_system"] == "WGS84"
+    assert items[1]["coord_system"] == "GCJ02"
+    # 坐标按入库原值返回（不在后端做底图转换），coord_system 如实标记供前端归一化
+    assert items[1]["lng"] == pytest.approx(g_lng)
+    assert items[1]["lat"] == pytest.approx(g_lat)
+
+    # 公开底图配置：直连上游瓦片（免 key、无密钥占位）、含 coordSystem，匿名可加载
+    m = view["map"]
+    assert m and m["coordSystem"] == "GCJ02"
+    tiles = m["style"]["sources"]["raster-amap"]["tiles"]
+    assert tiles and all("autonavi.com" in t for t in tiles)
+    assert all("{key}" not in t and "/api/v1/map/tiles" not in t for t in tiles)
+
+
+def test_public_view_no_coords_still_has_map_config(db, trip):
+    """没有带坐标的计划项时 plan_items 为空，但底图配置仍下发（前端可决定不渲染地图）。"""
+    view = ss.public_view(db, ss.create_share(db, "t1")["token"])
+    assert view["plan_items"] == []
+    assert view["map"] and view["map"]["coordSystem"]

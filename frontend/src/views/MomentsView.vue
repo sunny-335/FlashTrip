@@ -200,7 +200,7 @@ onMounted(() => { void Promise.all([load(), loadDefaultPublic()]) })
 </script>
 
 <template>
-  <div class="mx-auto max-w-[900px] space-y-5 px-5 py-6">
+  <div class="mx-auto max-w-[900px] space-y-5 px-4 py-5 sm:px-5 sm:py-6">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="flex items-center gap-2 text-lg font-semibold"><Camera class="h-5 w-5 text-primary" /> 旅途瞬间</h1>
@@ -246,7 +246,7 @@ onMounted(() => { void Promise.all([load(), loadDefaultPublic()]) })
               class="aspect-square overflow-hidden rounded-md border border-border bg-muted"
               @click="previewUrl = mediaUrl(id)"
             >
-              <img :src="mediaUrl(id)" alt="瞬间图片" class="h-full w-full object-cover" />
+              <img :src="mediaUrl(id)" alt="瞬间图片" class="h-full w-full object-cover" loading="lazy" decoding="async" />
             </button>
           </div>
 
@@ -303,7 +303,7 @@ onMounted(() => { void Promise.all([load(), loadDefaultPublic()]) })
           </div>
           <div v-if="form.mediaIds.length" class="grid grid-cols-3 gap-2 sm:grid-cols-4">
             <div v-for="id in form.mediaIds" :key="id" class="group relative aspect-square overflow-hidden rounded-md border border-border bg-muted">
-              <img :src="mediaUrl(id)" alt="待保存图片" class="h-full w-full object-cover" />
+              <img :src="mediaUrl(id)" alt="待保存图片" class="h-full w-full object-cover" loading="lazy" decoding="async" />
               <button
                 class="absolute right-1 top-1 rounded-md border border-white/40 bg-black/50 p-1 text-white"
                 aria-label="移除图片"

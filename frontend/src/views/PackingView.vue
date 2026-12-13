@@ -122,7 +122,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1100px] space-y-5 px-5 py-6">
+  <div class="mx-auto max-w-[1100px] space-y-5 px-4 py-5 sm:px-5 sm:py-6">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="flex items-center gap-2 text-lg font-semibold"><Backpack class="h-5 w-5 text-primary" /> 物品清单</h1>

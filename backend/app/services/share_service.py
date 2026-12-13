@@ -10,20 +10,25 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
 from app.models.booking import Booking
 from app.models.expense import Expense
 from app.models.moment import Moment
 from app.models.packing import PackingItem, PackingList
+from app.models.plan import PlanItem
 from app.models.share import ShareLink
 from app.models.transport import Transport
 from app.models.trip import Trip
+from app.services.map.provider_registry import share_map_config
 
 _TRIP_FIELDS = ("id", "title", "destination", "start_date", "end_date", "status", "cover_url")
 _TRANSPORT_FIELDS = ("id", "mode", "from_name", "to_name", "depart_at", "arrive_at", "seat")
 _BOOKING_FIELDS = ("id", "type", "vendor", "holder", "start_at", "end_at", "status", "note")
 _EXPENSE_FIELDS = ("id", "category", "amount", "currency", "occurred_at", "note")
 _MOMENT_FIELDS = ("id", "content", "mood", "lng", "lat", "taken_at", "media_json")
+# 路线/标记渲染：坐标恒为入库值（WGS84 或带 coord_system 标记），前端按底图坐标系转换
+_PLAN_ITEM_FIELDS = ("id", "title", "subtitle", "type", "day_id", "sort_key", "lng", "lat", "coord_system")
 
 
 def _utc_naive() -> datetime:
@@ -159,6 +164,30 @@ def _moment_rows(db, trip_id: str) -> list[dict]:
     return [_project(row, _MOMENT_FIELDS) for row in rows]
 
 
+def _plan_item_rows(db, trip_id: str) -> list[dict]:
+    """带坐标的计划项（分享页路线折线与地点标记渲染用）。
+
+    仅取有 lng/lat 的项；按「天 + 排序键」排列，待规划池（day_id 为空）排末尾，
+    与行程页 MapPane 的连线顺序保持一致。坐标按入库原值返回（WGS84 或带
+    coord_system 标记），前端统一归一化后再按底图坐标系转换。
+    """
+    rows = (
+        db.query(PlanItem)
+        .filter(
+            PlanItem.trip_id == trip_id,
+            PlanItem.lng.isnot(None),
+            PlanItem.lat.isnot(None),
+        )
+        .order_by(
+            PlanItem.day_id.is_(None).asc(),
+            PlanItem.day_id.asc(),
+            PlanItem.sort_key.asc(),
+        )
+        .all()
+    )
+    return [_project(row, _PLAN_ITEM_FIELDS) for row in rows]
+
+
 def _packing_rows(db, trip_id: str) -> list[dict]:
     lists = (
         db.query(PackingList)
@@ -200,6 +229,10 @@ def public_view(db, token: str) -> dict:
         # include_expenses=False 时为 None，且整份视图不含金额字段
         "expenses": _expense_rows(db, link.trip_id) if link.include_expenses else None,
         "moments": _moment_rows(db, link.trip_id) if link.include_moments else [],
+        # 路线与地点标记：始终公开（行程核心内容），坐标按入库原值返回
+        "plan_items": _plan_item_rows(db, link.trip_id),
+        # 公开底图配置：匿名可加载的瓦片 style + 坐标系，前端据此转换坐标绘制连线/标记
+        "map": share_map_config(get_config_store().load()),
         "generated_at": _utc_naive().isoformat(),
     }
     link.view_count = int(link.view_count or 0) + 1

@@ -6,7 +6,7 @@
  * - 移动端不走 Sortable，改用 moveByButton 生成同样的 MoveIn。
  */
 import {
-  computed, inject, nextTick, provide, reactive, ref,
+  computed, inject, nextTick, provide, reactive, ref, watch,
   type ComputedRef, type InjectionKey, type Ref,
 } from 'vue'
 import { ApiError } from '@/lib/api'
@@ -90,6 +90,10 @@ export function usePlanDnd() {
     }
     lists[POOL_KEY] = sortByKey(store.unplanned)
   }
+
+  // 外部（如 AI 写入完成后）调用 store.load 全量重载时，重建看板分组列表，
+  // 否则各天列仍停留在旧数据，用户看不到 AI 新增的条目。
+  watch(() => store.reloadNonce, () => rebuild())
 
   async function load(tripId: string): Promise<void> {
     await store.load(tripId)

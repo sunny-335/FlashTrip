@@ -10,6 +10,7 @@ import { api, ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
 import TripFormDialog from '@/components/trip/TripFormDialog.vue'
 import { normalizeFilter, useTripStore, type TripFilter, type Trip } from '@/stores/trip'
 
@@ -36,11 +37,16 @@ const statusLabel: Record<string, string> = {
   planned: '计划中', ongoing: '进行中', completed: '已完成', archived: '已归档',
 }
 
-// query.filter 变化即重新拉取（顶部中央导航的筛选链接也写同一 query）
+/** 大列表渐进渲染：先渲染前 N 张卡片，避免行程很多时一次性渲染几百张造成卡顿。 */
+const PAGE_SIZE = 12
+const visibleCount = ref(PAGE_SIZE)
+
+// query.filter 变化即重新拉取（顶部中央导航的筛选链接也写同一 query）；store 命中缓存时不重复请求
 watch(
   () => route.query.filter,
   (v) => {
     filter.value = normalizeFilter(v)
+    visibleCount.value = PAGE_SIZE
     void tripStore.load(filter.value)
   },
   { immediate: true },
@@ -63,7 +69,9 @@ function openEdit(id: string) {
   formOpen.value = true
 }
 async function onSaved(tripId: string, created: boolean) {
-  await tripStore.load(filter.value)
+  // 新建 / 编辑后列表可能变化，主动失效缓存并强制刷新
+  tripStore.invalidate()
+  await tripStore.load(filter.value, true)
   if (created) await router.push(`/trips/${tripId}/plan`)
 }
 
@@ -82,7 +90,8 @@ async function confirmDelete() {
   try {
     await api.del(`/trips/${encodeURIComponent(deleteTarget.value.id)}`)
     deleteTarget.value = null
-    await tripStore.load(filter.value)
+    tripStore.invalidate()
+    await tripStore.load(filter.value, true)
   } catch (e) {
     deleteError.value = messageOf(e)
   } finally {
@@ -98,6 +107,10 @@ const emptyText = computed(() =>
 
 /** 列表项按扩展类型读取人数 / 家庭字段（接口已返回，仅前端类型未声明）。 */
 const cards = computed<TripCard[]>(() => tripStore.trips as TripCard[])
+/** 渐进渲染：只渲染可见区间内的卡片，行程很多时避免一次性渲染大量 DOM。 */
+const visibleCards = computed<TripCard[]>(() => cards.value.slice(0, visibleCount.value))
+const hasMore = computed(() => visibleCount.value < cards.value.length)
+function loadMore() { visibleCount.value += PAGE_SIZE }
 
 function openTrip(id: string) {
   void router.push(`/trips/${id}/plan`)
@@ -114,24 +127,39 @@ function peopleText(t: TripCard): string {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] space-y-5 px-5 py-6">
-    <div class="flex items-center justify-between">
-      <div>
+  <div class="page-wrap space-y-5">
+    <div class="flex items-center justify-between gap-3">
+      <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-3">
           <h1 class="text-lg font-semibold">行程</h1>
-          <div class="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
-            <button v-for="t in tabs" :key="t.k" class="min-h-8 rounded-md px-2.5 text-[11px]" :class="filter === t.k ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'" @click="setFilter(t.k)">{{ t.t }}</button>
+          <div class="segmented">
+            <button v-for="t in tabs" :key="t.k" :class="{ 'is-active': filter === t.k }" @click="setFilter(t.k)">{{ t.t }}</button>
           </div>
         </div>
         <p class="mt-0.5 text-xs text-muted-foreground">管理你的全部旅程</p>
       </div>
-      <Button size="sm" @click="openCreate"><Plus class="h-3.5 w-3.5" /> 新建行程</Button>
+      <Button size="sm" @click="openCreate"><Plus class="h-3.5 w-3.5" /> <span class="hidden sm:inline">新建行程</span><span class="sm:hidden">新建</span></Button>
     </div>
 
     <div v-if="tripStore.error || deleteError" class="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
       {{ tripStore.error || deleteError }}
     </div>
-    <div v-if="tripStore.loading" class="py-16 text-center text-sm text-muted-foreground">正在加载行程…</div>
+
+    <!-- 首屏骨架：行程卡片占位，避免空白等待 -->
+    <div v-if="tripStore.loading" class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div v-for="i in 6" :key="i" class="overflow-hidden rounded-xl border border-border/70 bg-card soft-shadow">
+        <div class="cover-gradient h-24 w-full"></div>
+        <div class="space-y-2 p-4">
+          <Skeleton :rows="1" width="60%" height="1rem" />
+          <Skeleton :rows="1" width="80%" />
+          <Skeleton :rows="1" width="50%" />
+        </div>
+        <div class="flex justify-end gap-1.5 border-t border-border/70 px-3 py-2">
+          <Skeleton shape="rect" width="4rem" height="2.25rem" rounded="0.5rem" />
+          <Skeleton shape="rect" width="4rem" height="2.25rem" rounded="0.5rem" />
+        </div>
+      </div>
+    </div>
 
     <template v-else-if="!tripStore.trips.length">
       <EmptyState :icon="MapPin" title="这里还空着" :description="emptyText">
@@ -142,7 +170,7 @@ function peopleText(t: TripCard): string {
 
     <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div
-        v-for="t in cards"
+        v-for="t in visibleCards"
         :key="t.id"
         class="card-hover group flex flex-col overflow-hidden rounded-xl border border-border/70 bg-card soft-shadow"
       >
@@ -172,6 +200,11 @@ function peopleText(t: TripCard): string {
           <Button variant="ghost" size="sm" class="text-destructive hover:bg-destructive/10 hover:text-destructive" @click="deleteTarget = t"><Trash2 class="h-3.5 w-3.5" /> 删除</Button>
         </div>
       </div>
+    </div>
+
+    <!-- 渐进渲染：行程很多时点击加载更多，避免一次性渲染大量 DOM -->
+    <div v-if="hasMore" class="flex justify-center pt-1">
+      <Button variant="outline" size="sm" @click="loadMore">加载更多（还有 {{ cards.length - visibleCards.length }} 条）</Button>
     </div>
 
     <!-- 人数 / 儿童 / 家庭说明（筛选入口已统一在页面顶部标题旁） -->

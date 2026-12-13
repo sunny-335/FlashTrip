@@ -53,7 +53,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1080px] px-5 py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
+  <div class="mx-auto max-w-[1080px] px-4 py-5 sm:px-5 sm:py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]">
     <div class="mb-5">
       <h1 class="flex items-center gap-2 text-lg font-semibold text-foreground">
         <Settings2 class="h-5 w-5 text-primary" /> 设置

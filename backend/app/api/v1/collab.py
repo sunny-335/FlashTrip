@@ -49,6 +49,46 @@ def _member_view(db: Session, member: TripMember) -> dict:
             "permissions": _permissions(db, member.id)}
 
 
+def _list_member_views(db: Session, rows: list[TripMember]) -> list[dict]:
+    """批量组装成员视图，消除 list_members 的 N+1。
+
+    原实现每位成员各查一次 User 与一次 Permission（1 + 2N 次查询）；
+    这里先一次性取回所有 user 与 permission，再在内存里按 id 分组（固定 3 次查询）。
+    """
+    if not rows:
+        return []
+    user_ids = [r.user_id for r in rows if r.user_id]
+    member_ids = [r.id for r in rows]
+
+    users: dict[str, Any] = {}
+    if user_ids:
+        from app.models.user import User
+
+        for u in db.query(User).filter(User.id.in_(user_ids)).all():
+            users[u.id] = u
+
+    perms: dict[str, dict[str, bool]] = {}
+    if member_ids:
+        for p in db.query(Permission).filter(Permission.trip_member_id.in_(member_ids)).all():
+            perms.setdefault(p.trip_member_id, {})[p.permission_key] = bool(p.granted)
+
+    out: list[dict] = []
+    for r in rows:
+        view: dict[str, Any] = {**row_to_dict(r)}
+        u = users.get(r.user_id)
+        if u is None:
+            view["user"] = {"id": r.user_id}
+        else:
+            brief: dict[str, Any] = {"id": r.user_id}
+            for field in ("username", "display_name", "email", "phone", "role"):
+                if hasattr(u, field):
+                    brief[field] = getattr(u, field)
+            view["user"] = brief
+        view["permissions"] = perms.get(r.id, {})
+        out.append(view)
+    return out
+
+
 def _get_member(db: Session, trip_id: str, member_id: str) -> TripMember:
     member = db.get(TripMember, member_id)
     if member is None or member.trip_id != trip_id:
@@ -60,7 +100,7 @@ def _get_member(db: Session, trip_id: str, member_id: str) -> TripMember:
 def list_members(trip_id: str, request: Request, db: Session = Depends(get_db),
                  user: Any = Depends(require_permission("trip:read"))):
     rows = db.query(TripMember).filter(TripMember.trip_id == trip_id).order_by(TripMember.joined_at.asc()).all()
-    return ok([_member_view(db, row) for row in rows], request_id=_rid(request))
+    return ok(_list_member_views(db, rows), request_id=_rid(request))
 
 
 @router.put("/trips/{trip_id}/members/{member_id}/permissions")

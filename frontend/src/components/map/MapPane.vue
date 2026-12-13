@@ -14,7 +14,7 @@ import maplibregl from 'maplibre-gl'
 import type { Map as MlMap, Marker as MlMarker, StyleSpecification } from 'maplibre-gl'
 import { useRoute } from 'vue-router'
 import { Loader2 } from 'lucide-vue-next'
-import { fromWgs84, type CoordSystem } from '@/lib/coord'
+import { fromWgs84, toWgs84Auto, type CoordSystem } from '@/lib/coord'
 import {
   useMapStore, normalizeCoord, styleForProvider,
 } from '@/stores/map'
@@ -33,6 +33,8 @@ interface MapItemLike {
   id: string
   lng?: number | null
   lat?: number | null
+  /** 存储坐标的原始坐标系（后端 coord_system）；缺失/未知按 WGS84 直通。 */
+  coord_system?: string | null
   title?: string | null
   subtitle?: string | null
   type?: string | null
@@ -76,13 +78,19 @@ function toOverlayMarkers(items: MapItemLike[] | undefined): OverlayMarker[] {
   return (items ?? [])
     .filter((i) => i && typeof i.lng === 'number' && typeof i.lat === 'number'
       && Number.isFinite(i.lng) && Number.isFinite(i.lat))
-    .map((i) => ({
-      id: String(i.id),
-      lng: i.lng as number,
-      lat: i.lat as number,
-      title: String(i.title ?? i.subtitle ?? '地点'),
-      meta: { type: i.type ?? null, day_id: i.day_id ?? null },
-    }))
+    .map((i) => {
+      // 关键：先按 coord_system 把存储坐标归一化为 WGS84，再交给 fromWgs84 转底图坐标。
+      // 这样 marker 与路线折线始终从同一份 WGS84 canonical 坐标出发，必然重合；
+      // 国内坐标只加偏一次，避免把已加偏的 GCJ-02 坐标当 WGS84 二次加偏导致横跨错位。
+      const [lng, lat] = toWgs84Auto(i.lng as number, i.lat as number, i.coord_system)
+      return {
+        id: String(i.id),
+        lng,
+        lat,
+        title: String(i.title ?? i.subtitle ?? '地点'),
+        meta: { type: i.type ?? null, day_id: i.day_id ?? null },
+      }
+    })
 }
 
 function createMarkerElement(m: OverlayMarker, active: boolean): HTMLElement {
@@ -191,7 +199,7 @@ let syncFrame = 0
 /** 签名：id + 坐标。内容没变就跳过整批 marker 重建，避免拖拽时反复重绘。 */
 function itemsSignature(list: MapItemLike[]): string {
   let s = ''
-  for (const it of list) s += `${it.id}:${it.lng ?? ''},${it.lat ?? ''};`
+  for (const it of list) s += `${it.id}:${it.lng ?? ''},${it.lat ?? ''},${it.coord_system ?? ''};`
   return s
 }
 

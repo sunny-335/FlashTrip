@@ -56,8 +56,13 @@
   /* 应用顶栏高度：与 AppShell 实际顶栏一一对应，供全屏页（如行程规划）算高度，
      避免各页各写 calc(100vh - 3.5rem) 与真实顶栏高度不一致而出现滚动/重合 */
   --app-header-h: 3.5rem;
-  /* 底部安全区：配合 viewport-fit=cover 避开 iOS 手势条 */
+  /* 安全区：配合 viewport-fit=cover 避开 iOS 手势条 / 状态栏 / 灵动岛 */
+  --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  /* 底部 TabBar 实际占用高度（含安全区），供全屏页给内容留出底部空间 */
+  --tabbar-h: calc(3.5rem + var(--safe-bottom));
 }
 
 /* 手机端行程详情用的是 h-12 的返回栏，高度随之收窄 */
@@ -145,12 +150,22 @@
   height: min(460px, calc(100vh - 7rem));
 }
 
-/* 触摸设备保证最小点击目标不小于 36px */
+/* 触摸设备保证最小点击目标不小于 44px（iOS HIG / WCAG 2.5.5 推荐），
+   仅作用于可交互元素；图标按钮靠 padding 撑满，不改变视觉尺寸比例。 */
 @media (pointer: coarse) {
-  button, a, [role="button"], select {
-    min-height: 36px;
-    min-width: 36px;
+  button, a, [role="button"], select, [tabindex]:not([tabindex="-1"]) {
+    min-height: 44px;
   }
+  /* 纯图标 / 紧凑型按钮至少 44×44 的可点区域，避免误触 */
+  .icon-btn, .nav-item {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+/* 显式触摸目标工具类：任何需要 ≥44px 的元素都可加 .touch-target */
+.touch-target { min-height: 44px; min-width: 44px; }
+@media (min-width: 769px) {
+  .touch-target { min-height: auto; min-width: auto; }
 }
 
 /* 三端全局断点：手机 ≤768 / 平板 769–1024 / 桌面 >1024 */
@@ -195,4 +210,101 @@
   opacity: .55;
   pointer-events: none;
   z-index: 0;
+}
+
+/* ===== 骨架屏：先渲染占位、数据到位后替换，杜绝空白等待 ===== */
+@keyframes skeleton-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md, 0.75rem);
+  background-color: color-mix(in oklab, var(--muted) 70%, var(--card));
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--card) 60%, transparent),
+    transparent
+  );
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after { animation: none; }
+}
+
+/* ===== 移动端 Dialog：接近全屏、底部贴边的底部抽屉，确认按钮易点 ===== */
+@media (max-width: 768px) {
+  .dialog-root {
+    align-items: flex-end !important;
+    justify-content: stretch !important;
+    padding: 0 !important;
+  }
+  .dialog-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-bottom-left-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    border-top-left-radius: 1.25rem !important;
+    border-top-right-radius: 1.25rem !important;
+  }
+  /* 顶部抓手：暗示可下滑关闭（视觉装饰，不改变现有关闭逻辑） */
+  .dialog-panel::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2.5rem;
+    height: 0.25rem;
+    border-radius: 9999px;
+    background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+  }
+  .dialog-panel > div:first-child { padding-top: 1.75rem !important; }
+}
+
+/* ===== 页面容器：移动端更紧凑但不拥挤，桌面端保持舒展 ===== */
+.page-wrap {
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+  max-width: 1200px;
+  padding: 1.25rem 1rem 2rem;
+}
+@media (min-width: 769px) {
+  .page-wrap { padding: 1.5rem 1.25rem 2.5rem; }
+}
+/* 移动端内容避开底部 TabBar（非详情页由 AppShell 处理，这里兜底） */
+.pb-safe { padding-bottom: calc(1rem + var(--safe-bottom)); }
+/* 移动端分段控制器（行程详情 已规划/待规划 / 列表筛选） */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 0.75rem;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+.segmented button {
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border-radius: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  transition: background-color .2s ease, color .2s ease;
+}
+.segmented button.is-active {
+  background: var(--card);
+  color: var(--primary);
+  box-shadow: var(--shadow-card);
 }

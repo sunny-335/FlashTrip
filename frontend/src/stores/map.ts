@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { api } from '@/lib/api'
-import type { CoordSystem } from '@/lib/coord'
+import { normalizeCoordSystem, type CoordSystem } from '@/lib/coord'
 
 /** 后端 style 是 MapLibre StyleSpecification 的子集（vector 引用式 / raster 代理式）。 */
 export interface MapStyleSpec {
@@ -43,13 +43,9 @@ export interface MapConfig {
 }
 
 /** 后端 coordSystem 值为 WGS84 / GCJ02 / BD09 / CGCS2000，需映射到 coord.ts 的类型。 */
+/** 归一化后端下发的 coordSystem 字符串；与 @/lib/coord 共用同一份映射，避免漂移。 */
 export function normalizeCoord(value?: string | null): CoordSystem {
-  switch ((value ?? '').toUpperCase().replace(/[-_]/g, '')) {
-    case 'GCJ02': return 'GCJ-02'
-    case 'BD09': return 'BD-09'
-    case 'CGCS2000': return 'CGCS2000'
-    default: return 'WGS84'
-  }
+  return normalizeCoordSystem(value)
 }
 
 /** 有 POI 搜索能力的国内供应商（后端 pick_provider 白名单）。 */

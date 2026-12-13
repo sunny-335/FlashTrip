@@ -4,7 +4,7 @@
  */
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { LogOut, Settings, LayoutDashboard, MapPinned, Images, ArrowLeft, Share2 } from 'lucide-vue-next'
+import { LogOut, Settings, LayoutDashboard, MapPinned, Images, ArrowLeft, Share2, Footprints, UserRound } from 'lucide-vue-next'
 import { useToastStore } from '@/stores/toast'
 import TopNavCenter from './TopNavCenter.vue'
 import TripNavCenter from './TripNavCenter.vue'
@@ -26,11 +26,14 @@ const hideForDetail = computed(() => Boolean(route.meta.hideBottomNav) || isTrip
 const showBottomNav = computed(() => ui.isMobile && !hideForDetail.value)
 const isSharePage = computed(() => route.path.startsWith('/share/'))
 
+/** 移动端底部常驻入口：与桌面顶栏主导航对齐（仪表盘 / 行程 / 足迹 / 记忆），
+ *  再加「我的」收纳设置，便于单手拇指到达。每一项触摸目标 ≥44px。 */
 const bottomItems = [
   { label: '仪表盘', path: '/dashboard', icon: LayoutDashboard },
   { label: '行程', path: '/trips', icon: MapPinned },
+  { label: '足迹', path: '/footprints', icon: Footprints },
   { label: '记忆', path: '/memories', icon: Images },
-  { label: '设置', path: '/settings', icon: Settings },
+  { label: '我的', path: '/settings', icon: UserRound },
 ]
 
 function isBottomActive(path: string): boolean {
@@ -89,18 +92,26 @@ async function logout() {
       <slot />
     </main>
 
-    <!-- 手机端底部导航栏 -->
-    <nav v-if="showBottomNav" class="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-border/70 bg-card/95 shadow-[0_-4px_20px_rgba(16,24,20,.06)] backdrop-blur">
+    <!-- 手机端底部导航栏：五项常驻、触摸目标 ≥44px、避开底部安全区 -->
+    <nav
+      v-if="showBottomNav"
+      class="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-border/70 bg-card/95 shadow-[0_-4px_20px_rgba(16,24,20,.06)] backdrop-blur"
+      :style="{ paddingLeft: 'var(--safe-left)', paddingRight: 'var(--safe-right)' }"
+    >
       <RouterLink
         v-for="item in bottomItems"
         :key="item.path"
         :to="item.path"
-        class="relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] transition-colors"
+        :aria-current="isBottomActive(item.path) ? 'page' : undefined"
+        class="relative flex min-h-[44px] flex-1 flex-col items-center justify-center gap-1 pt-1.5 text-[11px] transition-colors"
         :class="isBottomActive(item.path) ? 'font-medium text-primary' : 'text-muted-foreground hover:text-foreground'"
       >
-        <component :is="item.icon" class="h-5 w-5" />
-        {{ item.label }}
-        <span v-if="isBottomActive(item.path)" class="absolute bottom-1 h-1 w-1 rounded-full bg-primary"></span>
+        <span
+          class="absolute left-1/2 top-0 h-0.5 w-7 -translate-x-1/2 rounded-full bg-primary transition-opacity duration-200"
+          :class="isBottomActive(item.path) ? 'opacity-100' : 'opacity-0'"
+        ></span>
+        <component :is="item.icon" class="h-5 w-5" :stroke-width="isBottomActive(item.path) ? 2.4 : 2" />
+        <span>{{ item.label }}</span>
       </RouterLink>
     </nav>
 

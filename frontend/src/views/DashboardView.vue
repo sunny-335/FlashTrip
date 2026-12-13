@@ -9,6 +9,7 @@ import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Badge from '@/components/ui/Badge.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
 import { useTripStore, type TripOverview, type Trip } from '@/stores/trip'
 
 /** 列表接口实际返回 TripOut，含人数 / 家庭字段；本地扩展用于只读展示。 */
@@ -90,7 +91,7 @@ function openTrip(id: string) {
 </script>
 
 <template>
-  <div class="mx-auto max-w-[1200px] space-y-5 px-5 py-6">
+  <div class="page-wrap space-y-5">
     <div class="flex items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-bold tracking-tight">仪表盘</h1>
@@ -100,7 +101,34 @@ function openTrip(id: string) {
     </div>
 
     <div v-if="error" class="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">{{ error }}</div>
-    <div v-if="loading" class="py-16 text-center text-sm text-muted-foreground">正在加载行程数据…</div>
+
+    <!-- 首屏骨架：仅在无缓存数据时展示；命中缓存则瞬时渲染，不闪骨架 -->
+    <div v-if="loading && !tripStore.trips.length" class="space-y-5">
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div v-for="i in 5" :key="i" class="flex items-center gap-3 rounded-xl border border-border/70 bg-card p-4 soft-shadow">
+          <Skeleton shape="circle" width="2.5rem" height="2.5rem" />
+          <div class="space-y-1.5">
+            <Skeleton :rows="1" width="3rem" height="1.25rem" />
+            <Skeleton :rows="1" width="3.5rem" />
+          </div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div class="rounded-xl border border-border/70 bg-card p-4 soft-shadow lg:col-span-2">
+          <Skeleton :rows="1" width="6rem" height="0.875rem" />
+          <div class="mt-4 space-y-2">
+            <Skeleton :rows="1" width="50%" height="1.1rem" />
+            <Skeleton :rows="1" width="70%" />
+          </div>
+        </div>
+        <div class="rounded-xl border border-border/70 bg-card p-4 soft-shadow">
+          <Skeleton :rows="1" width="5rem" height="0.875rem" />
+          <div class="mt-4 space-y-2.5">
+            <Skeleton v-for="i in 4" :key="i" :rows="1" width="90%" />
+          </div>
+        </div>
+      </div>
+    </div>
 
     <template v-else-if="!tripStore.trips.length">
       <EmptyState
@@ -120,7 +148,8 @@ function openTrip(id: string) {
             <component :is="s.icon" class="h-4 w-4" />
           </span>
           <div>
-            <p class="text-xl font-bold leading-tight">{{ overviewLoading ? '…' : overview ? s.value : '—' }}</p>
+            <Skeleton v-if="overviewLoading && !overview" :rows="1" width="2.5rem" height="1.25rem" />
+            <p v-else class="text-xl font-bold leading-tight">{{ overview ? s.value : '—' }}</p>
             <p class="text-[11px] text-muted-foreground">{{ s.label }}</p>
           </div>
         </Card>

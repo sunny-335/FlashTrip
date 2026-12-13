@@ -20,6 +20,7 @@ from openai import OpenAI
 
 from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
+from app.core.security import new_id
 from app.services.ai.audit import record, record_message
 from app.services.ai.providers import resolve_provider_configs
 from app.services.ai.text_tool_calls import ACTION_DELTA, ACTION_TOOL_CALL, TextToolCallParser
@@ -27,6 +28,18 @@ from app.services.ai.text_tool_calls import ACTION_DELTA, ACTION_TOOL_CALL, Text
 _TIMEOUT = 60.0
 _RETRIES = 3
 _STOPPED: set[str] = set()
+
+
+def _assign_stable_tool_call_ids(tool_calls: list[dict]) -> list[dict]:
+    """为缺少 id 的工具调用（多为文本形式拦截的调用）补稳定 id。
+
+    必须在落库 assistant.tool_calls_json 与把调用交给 _chat_stream 之前执行，
+    保证两边使用同一个 id，前端历史才能把 tool 结果并入对应卡片。
+    """
+    for tc in tool_calls:
+        if not tc.get("id"):
+            tc["id"] = new_id()
+    return tool_calls
 
 
 def sse(event: str, data: Any, event_id: str | int | None = None) -> str:
@@ -265,6 +278,10 @@ class LLMGateway:
                     latency_ms = int((time.perf_counter() - started) * 1000)
                     content = "".join(text_parts)
                     tool_calls = [tool_slots[k] for k in sorted(tool_slots)]
+                    # 文本形式工具调用没有 provider 分配的 id，先补稳定 id：
+                    # 保证落库的 assistant.tool_calls_json 与后续 tool 结果行的
+                    # tool_call_id 一致，前端打开历史会话时才能把结果并入对应卡片。
+                    _assign_stable_tool_call_ids(tool_calls)
                     if tool_calls_out is not None:
                         tool_calls_out.extend(tool_calls)
                     cost = self._cost(cand, prompt_tokens, completion_tokens)

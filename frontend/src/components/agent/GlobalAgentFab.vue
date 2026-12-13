@@ -20,10 +20,10 @@ const open = ref(false)
     <Sparkles v-else class="h-5 w-5" />
   </button>
 
-  <!-- 面板作为独立兄弟节点，从右下角展开 -->
+  <!-- 面板作为独立兄弟节点，从右下角展开；加大尺寸更易用，移动端接近全屏但留出边距与悬浮按钮 -->
   <div
     v-if="open"
-    class="agent-panel fixed bottom-20 right-6 z-40 w-[min(380px,calc(100vw-3rem))]"
+    class="agent-panel fixed right-4 bottom-20 z-40 w-[min(420px,calc(100vw-2rem))] h-[min(620px,calc(100dvh-7.5rem))] max-md:right-2 max-md:w-[calc(100vw-1rem)] max-md:h-[calc(100dvh-var(--app-header-h,0px)-5rem)] max-md:bottom-[calc(4.5rem+var(--safe-bottom,0px))]"
   >
     <AgentPanel compact @close="open = false" />
   </div>

@@ -110,7 +110,7 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="mx-auto max-w-[820px] space-y-5 px-5 py-6">
+  <div class="mx-auto max-w-[820px] space-y-5 px-4 py-5 sm:px-5 sm:py-6">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="flex items-center gap-2 text-lg font-semibold"><Images class="h-5 w-5 text-primary" /> {{ focusTripId ? `${focusTitle || '行程'}的记忆` : '记忆' }}</h1>
@@ -162,7 +162,7 @@ onMounted(loadAll)
                   class="aspect-square overflow-hidden rounded-md border border-border bg-muted"
                   @click="previewUrl = mediaUrl(id)"
                 >
-                  <img :src="mediaUrl(id)" alt="瞬间图片" class="h-full w-full object-cover" />
+                  <img :src="mediaUrl(id)" alt="瞬间图片" class="h-full w-full object-cover" loading="lazy" decoding="async" />
                 </button>
               </div>
 

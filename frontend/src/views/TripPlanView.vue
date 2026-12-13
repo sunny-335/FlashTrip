@@ -9,6 +9,7 @@ import { api, ApiError } from '@/lib/api'
 import PlanBoard from '@/components/plan/PlanBoard.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { usePlanStore } from '@/stores/plan'
+import { useTripStore } from '@/stores/trip'
 import type { PlanType } from '@/stores/plan'
 import type { Trip } from '@/stores/trip'
 
@@ -17,6 +18,7 @@ const router = useRouter()
 const tripId = computed(() => String(route.params.tripId ?? ''))
 const trip = ref<Trip | null>(null)
 const plan = usePlanStore()
+const tripStore = useTripStore()
 
 /** 删除行程：工具条入口 → 「是 / 否」二次确认 → DELETE → 返回行程列表。 */
 const deleteOpen = ref(false)
@@ -93,6 +95,13 @@ function onKeydown(e: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  // 从列表 / 仪表盘点进来时，行程已在 trip store 缓存中，直接取标题零额外请求；
+  // 仅深链（缓存未命中）时才请求 /trips/{id}，且与 PlanBoard 的 /plan 加载并行。
+  const cached = tripStore.trips.find((t) => t.id === tripId.value) ?? null
+  if (cached) {
+    trip.value = cached
+    return
+  }
   try {
     trip.value = await api.get<Trip>(`/trips/${tripId.value}`)
   } catch {

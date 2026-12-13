@@ -193,7 +193,7 @@ onMounted(() => {
 
 <template>
   <div class="agent-surface flex flex-col overflow-hidden rounded-2xl border border-primary/15 bg-card/95 shadow-2xl backdrop-blur-xl"
-       :class="fullscreen ? 'fixed inset-3 z-50 h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] rounded-2xl' : compact ? 'h-full w-full' : 'h-[460px] w-[380px]'">
+       :class="fullscreen ? 'fixed inset-3 z-50 h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] rounded-2xl' : compact ? 'h-full w-full' : 'h-[620px] w-[420px]'">
     <!-- 标题栏 -->
     <div class="flex items-center justify-between border-b border-border/80 bg-gradient-to-r from-primary/[0.09] via-card/80 to-transparent px-4 py-3">
       <div class="flex items-center gap-2 text-sm font-semibold">

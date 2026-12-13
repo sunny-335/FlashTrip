@@ -13,6 +13,7 @@ import { ApiError, postSSE } from '@/lib/api'
 import { findLocalConflicts } from '@/lib/time'
 import Button from '@/components/ui/Button.vue'
 import Dialog from '@/components/ui/Dialog.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
 import MapPane from '@/components/map/MapPane.vue'
 import PlanToolbar from './PlanToolbar.vue'
 import DayColumn from './DayColumn.vue'
@@ -68,6 +69,8 @@ const drawer = ref<'planned' | 'unplanned' | null>(null)
 const days = dnd.days
 const allItems = dnd.allItems
 const loadError = ref('')
+/** 看板首屏加载：数据到位前渲染骨架屏，避免空白等待。 */
+const boardLoading = ref(true)
 
 const addOpen = ref(false)
 const addType = ref<PlanType>('place')
@@ -229,11 +232,14 @@ function onEdited(): void {
 providePlanContext({ dnd, isMobile, openAdd, openImport, remove, openEdit, openRearrange })
 
 async function refresh() {
+  boardLoading.value = true
   try {
     await dnd.load(props.tripId)
     loadError.value = ''
   } catch (e) {
     loadError.value = e instanceof ApiError ? e.message : (e as Error).message
+  } finally {
+    boardLoading.value = false
   }
 }
 
@@ -275,13 +281,22 @@ watch(() => props.tripId, () => { void refresh() })
       class="grid min-h-0 flex-1 grid-cols-[minmax(240px,280px)_minmax(0,1fr)_minmax(240px,300px)] gap-3 overflow-hidden p-3"
     >
       <div class="h-full min-h-0 space-y-3 overflow-y-auto">
-        <DayColumn v-for="day in days" :key="day.id" :day="day" />
-        <Button variant="outline" size="sm" class="w-full" @click="addDay">
-          <Plus class="h-3.5 w-3.5" /> 添加一天
-        </Button>
-        <p v-if="!days.length" class="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
-          还没有行程日，点上方「添加一天」建立第 1 天。
-        </p>
+        <template v-if="boardLoading">
+          <div v-for="i in 3" :key="i" class="space-y-2 rounded-xl border border-border bg-card p-3">
+            <Skeleton :rows="1" width="40%" height="0.875rem" />
+            <Skeleton :rows="2" />
+            <Skeleton :rows="1" width="70%" />
+          </div>
+        </template>
+        <template v-else>
+          <DayColumn v-for="day in days" :key="day.id" :day="day" />
+          <Button variant="outline" size="sm" class="w-full" @click="addDay">
+            <Plus class="h-3.5 w-3.5" /> 添加一天
+          </Button>
+          <p v-if="!days.length" class="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
+            还没有行程日，点上方「添加一天」建立第 1 天。
+          </p>
+        </template>
       </div>
 
       <!-- 地图列：min-w-0 + h-full，父链每层都有明确高度，canvas 不会塌成 0 -->
@@ -331,25 +346,30 @@ watch(() => props.tripId, () => { void refresh() })
       </div>
     </div>
 
-    <!-- 手机：地图 + 底部可切换面板；地图高度 min(45vh,360px) -->
+    <!-- 手机：地图（固定高度）+ 分段切换 + 列表（flex-1 填充剩余并内部滚动），
+         地图与列表互不挤压；列表底部预留安全区，避开 iOS 手势条。 -->
     <div v-else class="flex min-h-0 flex-1 flex-col">
-      <div class="shrink-0 p-2" :style="{ height: 'min(45vh, 360px)' }">
-        <MapPane :items="allItems" class="h-full" />
+      <div class="shrink-0 p-2" :style="{ height: 'min(42vh, 340px)' }">
+        <div class="h-full overflow-hidden rounded-xl border border-border">
+          <MapPane :items="allItems" class="h-full" />
+        </div>
       </div>
-      <div class="flex shrink-0 items-center gap-1 border-y border-border bg-card px-2 py-1.5">
-        <button
-          class="flex-1 rounded-md px-3 py-1.5 text-xs"
-          :class="mobileTab === 'planned' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'"
-          @click="mobileTab = 'planned'"
-        >已规划</button>
-        <button
-          class="flex-1 rounded-md px-3 py-1.5 text-xs"
-          :class="mobileTab === 'unplanned' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-muted'"
-          @click="mobileTab = 'unplanned'"
-        >待规划</button>
+      <div class="flex shrink-0 justify-center border-b border-border bg-card px-2 py-2">
+        <div class="segmented">
+          <button :class="{ 'is-active': mobileTab === 'planned' }" @click="mobileTab = 'planned'">已规划</button>
+          <button :class="{ 'is-active': mobileTab === 'unplanned' }" @click="mobileTab = 'unplanned'">待规划</button>
+        </div>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto p-2" :style="{ height: '55vh' }">
-        <div v-if="mobileTab === 'planned'" class="space-y-3">
+      <div class="min-h-0 flex-1 overflow-y-auto p-2 pb-safe">
+        <!-- 首屏骨架：数据到位前渲染占位，避免空白 -->
+        <div v-if="boardLoading" class="space-y-3">
+          <div v-for="i in 3" :key="i" class="space-y-2 rounded-xl border border-border bg-card p-3">
+            <Skeleton :rows="1" width="40%" height="0.875rem" />
+            <Skeleton :rows="2" />
+            <Skeleton :rows="1" width="70%" />
+          </div>
+        </div>
+        <div v-else-if="mobileTab === 'planned'" class="space-y-3">
           <DayColumn v-for="day in days" :key="day.id" :day="day" />
           <Button variant="outline" size="sm" class="w-full" @click="addDay">
             <Plus class="h-3.5 w-3.5" /> 添加一天

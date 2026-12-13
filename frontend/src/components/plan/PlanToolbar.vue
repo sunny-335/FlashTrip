@@ -6,13 +6,14 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useToastStore } from '@/stores/toast'
-import { Undo2, CalendarPlus, FileDown, CalendarClock, Loader2, CloudSun, Route } from 'lucide-vue-next'
+import { Undo2, CalendarPlus, FileDown, CalendarClock, Loader2, CloudSun, Route, MoreHorizontal } from 'lucide-vue-next'
 import { ApiError, api } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
 import Dialog from '@/components/ui/Dialog.vue'
 import MarkdownText from '@/components/common/MarkdownText.vue'
 import { usePlanContext } from '@/composables/usePlanDnd'
 import { usePlanStore } from '@/stores/plan'
+import { useUiStore } from '@/stores/ui'
 import type { WeatherAdviceResult } from '@/stores/plan'
 
 const props = withDefaults(defineProps<{ tripId: string; title?: string }>(), { title: '' })
@@ -20,6 +21,12 @@ const emit = defineEmits<{ requestDeleteTrip: [] }>()
 const { dnd } = usePlanContext()
 const plan = usePlanStore()
 const toast = useToastStore()
+const ui = useUiStore()
+
+/** 移动端「更多」菜单：收纳次级操作，避免顶栏换行挤压地图与列表。 */
+const moreOpen = ref(false)
+function closeMore() { moreOpen.value = false }
+function openRoute() { routeOpen.value = true; closeMore() }
 
 type ExportFn = (tripId: string) => void | Promise<void>
 // 字面量 glob：文件不存在时返回空对象（不会像静态 import 那样构建期报错）
@@ -176,35 +183,68 @@ async function sendWeatherAdvice() {
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
+        <!-- 主操作：撤销 / 添加一天，桌面与移动端都常驻 -->
         <Button variant="outline" size="sm" :disabled="!dnd.canUndo.value || dnd.busy.value" @click="dnd.undoLast">
           <Undo2 class="h-3.5 w-3.5" /> 撤销
         </Button>
         <Button variant="outline" size="sm" @click="addDay"><CalendarPlus class="h-3.5 w-3.5" /> 添加一天</Button>
-        <Button variant="outline" size="sm" :disabled="routePoints.length < 2" @click="routeOpen = true"><Route class="h-3.5 w-3.5" /> 最优路线</Button>
-        <Button variant="outline" size="sm" :disabled="weatherBusy" @click="weatherAdvice">
-          <Loader2 v-if="weatherBusy" class="h-3.5 w-3.5 animate-spin" />
-          <CloudSun v-else class="h-3.5 w-3.5" />
-          天气建议
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          :disabled="!exportReady || exporting"
-          :title="exportReady ? '导出 PDF 行程册' : '导出模块尚未就绪'"
-          @click="run('pdf')"
-        >
-          <Loader2 v-if="exporting" class="h-3.5 w-3.5 animate-spin" />
-          <FileDown v-else class="h-3.5 w-3.5" /> PDF
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          :disabled="!exportReady || exporting"
-          :title="exportReady ? '导出 ICS 日历' : '导出模块尚未就绪'"
-          @click="run('ics')"
-        >
-          <CalendarClock class="h-3.5 w-3.5" /> ICS
-        </Button>
+
+        <!-- 桌面端：次级操作内联展示，空间充足不换行 -->
+        <template v-if="!ui.isMobile">
+          <Button variant="outline" size="sm" :disabled="routePoints.length < 2" @click="routeOpen = true"><Route class="h-3.5 w-3.5" /> 最优路线</Button>
+          <Button variant="outline" size="sm" :disabled="weatherBusy" @click="weatherAdvice">
+            <Loader2 v-if="weatherBusy" class="h-3.5 w-3.5 animate-spin" />
+            <CloudSun v-else class="h-3.5 w-3.5" />
+            天气建议
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="!exportReady || exporting"
+            :title="exportReady ? '导出 PDF 行程册' : '导出模块尚未就绪'"
+            @click="run('pdf')"
+          >
+            <Loader2 v-if="exporting" class="h-3.5 w-3.5 animate-spin" />
+            <FileDown v-else class="h-3.5 w-3.5" /> PDF
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="!exportReady || exporting"
+            :title="exportReady ? '导出 ICS 日历' : '导出模块尚未就绪'"
+            @click="run('ics')"
+          >
+            <CalendarClock class="h-3.5 w-3.5" /> ICS
+          </Button>
+        </template>
+
+        <!-- 移动端：次级操作收进「更多」菜单，地图与列表互不挤压 -->
+        <div v-else class="relative">
+          <Button variant="outline" size="sm" @click="moreOpen = !moreOpen" aria-haspopup="menu" :aria-expanded="moreOpen">
+            <MoreHorizontal class="h-3.5 w-3.5" /> 更多
+          </Button>
+          <!-- 点击外部关闭 -->
+          <div v-if="moreOpen" class="fixed inset-0 z-30" @click="closeMore"></div>
+          <div
+            v-if="moreOpen"
+            role="menu"
+            class="absolute right-0 top-full z-40 mt-1 w-40 overflow-hidden rounded-xl border border-border bg-card py-1 shadow-xl"
+          >
+            <button role="menuitem" class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted" :disabled="routePoints.length < 2" @click="openRoute">
+              <Route class="h-4 w-4" /> 最优路线
+            </button>
+            <button role="menuitem" class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted" :disabled="weatherBusy" @click="weatherAdvice(); closeMore()">
+              <Loader2 v-if="weatherBusy" class="h-4 w-4 animate-spin" />
+              <CloudSun v-else class="h-4 w-4" /> 天气建议
+            </button>
+            <button role="menuitem" class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted disabled:opacity-50" :disabled="!exportReady || exporting" @click="run('pdf'); closeMore()">
+              <FileDown class="h-4 w-4" /> 导出 PDF
+            </button>
+            <button role="menuitem" class="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted disabled:opacity-50" :disabled="!exportReady || exporting" @click="run('ics'); closeMore()">
+              <CalendarClock class="h-4 w-4" /> 导出 ICS
+            </button>
+          </div>
+        </div>
       </div>
     </div>
     <p v-if="dnd.error.value" class="mt-2 rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-[11px] text-destructive">

@@ -395,3 +395,40 @@ def map_config(cfg: dict | None = None) -> dict[str, Any]:
         "defaultProviderId": default_id,
         "providers": providers,
     }
+
+
+def share_map_config(cfg: dict | None = None) -> dict[str, Any]:
+    """公开分享页用的底图配置：保证匿名访客无需登录即可加载瓦片。
+
+    优先使用行程所有者的默认底图，但只有「瓦片免 key」的供应商才能把直连
+    URL 放进公开响应（高德栅格瓦片无 key 返回 200）。需要瓦片密钥的供应商
+    （天地图）不能把密钥下发到公开页面，因此回落到高德直连样式；前端按
+    返回的 coordSystem 统一做 WGS84 → 底图坐标转换，连线与标记始终对齐。
+    """
+    cfg = cfg if cfg is not None else get_config_store().load()
+    config = map_config(cfg)
+    default_id = config["defaultProviderId"]
+    providers = {p["id"]: p for p in config["providers"]}
+    default = providers.get(default_id)
+    if default and not default.get("needsTileKey"):
+        defn = get_provider_def(cfg, default_id)
+        return {
+            "providerId": default_id,
+            "label": defn["label"],
+            "coordSystem": defn["coordSystem"],
+            "attribution": defn["attribution"],
+            "style": build_raster_style(defn, key=""),
+            "fallback": False,
+            "ownerProviderId": default_id,
+        }
+    # 回落：高德直连（免 key，公开可访问），保证分享页一定有底图
+    amap_def = get_provider_def(cfg, "amap")
+    return {
+        "providerId": "amap",
+        "label": amap_def["label"],
+        "coordSystem": amap_def["coordSystem"],
+        "attribution": amap_def["attribution"],
+        "style": build_raster_style(amap_def, key=""),
+        "fallback": True,
+        "ownerProviderId": default_id or None,
+    }

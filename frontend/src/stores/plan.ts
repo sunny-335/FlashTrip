@@ -158,6 +158,8 @@ export const usePlanStore = defineStore('plan', () => {
   const unplanned = ref<PlanItem[]>([])
   const loading = ref(false)
   const error = ref('')
+  /** 每次全量 load 自增：外部（如 AI 写入后）调用 load 时，看板据此重建分组列表。 */
+  const reloadNonce = ref(0)
 
   /** 冲突列表（来自 GET /plan/conflicts），冲突标红只用这个集合。 */
   const conflicts = ref<PlanConflict[]>([])
@@ -259,6 +261,7 @@ export const usePlanStore = defineStore('plan', () => {
       days.value = data.days ?? []
       planned.value = sortByKey(data.planned ?? [])
       unplanned.value = sortByKey(data.unplanned ?? [])
+      reloadNonce.value += 1
       void refreshConflicts()
       void loadCategories()
     } catch (e) {
@@ -377,7 +380,7 @@ export const usePlanStore = defineStore('plan', () => {
   }
 
   return {
-    tripId, days, planned, unplanned, loading, error, dirty,
+    tripId, days, planned, unplanned, loading, error, dirty, reloadNonce,
     conflicts, conflictIds, categories,
     allItems, plannedByDay,
     load, flush,

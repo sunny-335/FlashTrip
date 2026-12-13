@@ -5,6 +5,18 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { api, postSSE, ApiError } from '@/lib/api'
+import { usePlanStore } from './plan'
+
+/** 写工具 → 受影响的数据域：写工具执行成功后据此刷新对应看板。 */
+const WRITE_DOMAINS: Record<string, string> = {
+  add_plan_item: 'plan',
+  move_plan_item: 'plan',
+  rearrange_plan_times: 'plan',
+  create_expense: 'expense',
+  create_booking: 'booking',
+  set_moment_public: 'moment',
+  delete_trip: 'trip',
+}
 
 /** 工具中文标签：面板清单与工具卡片共用，避免直接把英文工具名暴露给用户。 */
 export const TOOL_LABELS: Record<string, string> = {
@@ -44,6 +56,8 @@ export interface ToolCall {
   message?: string
   status: ToolCallStatus
   result?: unknown
+  /** 该调用是否为写工具（一旦置真不再回退），用于写完成后触发看板刷新。 */
+  wasWrite?: boolean
 }
 
 export interface ChatMessage {
@@ -102,7 +116,11 @@ export const useAgentStore = defineStore('agent', () => {
   const streaming = ref(false)
   const streamBuffer = ref('')
   const error = ref('')
+  /** 最近一轮对话关联的行程 id：写工具完成后用它重载行程看板。 */
+  const lastTripId = ref('')
   let controller: AbortController | null = null
+  /** 合并多次连续写完成后的行程看板重载，避免请求风暴。 */
+  let planReloadTimer: ReturnType<typeof setTimeout> | null = null
 
   /** 供后端 _messages() 使用：只取 role/content，去掉本地展示字段。 */
   function wireMessages(): { role: string; content: string }[] {
@@ -134,6 +152,8 @@ export const useAgentStore = defineStore('agent', () => {
     if (existing) {
       existing.status = status
       if (data.needConfirm !== undefined) existing.needConfirm = data.needConfirm
+      // 写标记一旦置真不再被后续事件（如确认回传的 needConfirm:false）覆盖
+      if (data.needConfirm === true) existing.wasWrite = true
       if (data.permission) existing.permission = data.permission
       if (data.message) existing.message = data.message
       return existing
@@ -147,9 +167,41 @@ export const useAgentStore = defineStore('agent', () => {
       permission: data.permission ?? null,
       message: data.message,
       status,
+      wasWrite: Boolean(data.needConfirm),
     }
     msg.toolCalls = [...(msg.toolCalls ?? []), call]
     return call
+  }
+
+  /** 写工具执行成功后刷新对应看板：行程看板走 planStore 重载，其余派发全局事件。
+   *  全环境健壮：单测中定时器可能跨文件触发，此时 pinia/store 已销毁，
+   *  usePlanStore() 或其 load 可能抛错 / 返回非 thenable，必须 try/catch + Promise.resolve 兜底，
+   *  避免产生未捕获异常导致测试进程以非零退出。 */
+  function refreshAfterWrite(call: ToolCall): void {
+    const domain = WRITE_DOMAINS[call.name] ?? 'misc'
+    const inBrowser = typeof window !== 'undefined'
+    if (domain === 'plan' && lastTripId.value) {
+      if (planReloadTimer) clearTimeout(planReloadTimer)
+      planReloadTimer = setTimeout(() => {
+        planReloadTimer = null
+        try {
+          const store = usePlanStore()
+          const res = store && typeof store.load === 'function'
+            ? store.load(lastTripId.value)
+            : undefined
+          Promise.resolve(res).catch(() => {})
+        } catch {
+          /* pinia 已销毁 / 非浏览器环境：静默忽略 */
+        }
+      }, 250)
+    }
+    if (inBrowser) {
+      try {
+        window.dispatchEvent(new CustomEvent('flashtrip:data-refreshed', { detail: { domain, tool: call.name } }))
+      } catch {
+        /* 忽略 */
+      }
+    }
   }
 
   function handleEvent(event: string, data: unknown): void {
@@ -180,23 +232,35 @@ export const useAgentStore = defineStore('agent', () => {
       case 'tool_result': {
         const tr = d as ToolResultData
         const call = allToolCalls().find((c) => c.toolCallId === tr.toolCallId)
-        if (call) { call.result = tr.result; call.status = 'done' }
+        if (call) {
+          call.result = tr.result
+          call.status = 'done'
+          if (call.wasWrite) refreshAfterWrite(call)
+        }
         break
       }
       case 'done': {
         const dn = d as DoneData
         if (dn.conversationId) conversationId.value = dn.conversationId
         if (dn.pendingConfirmation && Array.isArray(dn.toolCalls)) {
+          // 幂等恢复：即便前面的 tool_call 事件丢失/被覆盖，也要据此把写工具
+          // 重建为 pending 并推入 pendingCalls，保证确认按钮与底部条立即出现。
           for (const raw of dn.toolCalls) {
-            const call = allToolCalls().find((c) => c.toolCallId === raw.toolCallId)
+            const call = upsertCall(
+              { toolCallId: raw.toolCallId, name: raw.name, arguments: raw.arguments, needConfirm: true },
+              'pending',
+            )
             if (call) {
-              call.status = 'pending'
-              call.arguments = raw.arguments ?? call.arguments
-              call.name = raw.name || call.name
-              if (!pendingCalls.value.some((c) => c.toolCallId === call.toolCallId)) pendingCalls.value.push(call)
+              call.wasWrite = true
+              if (!pendingCalls.value.some((c) => c.toolCallId === call.toolCallId)) {
+                pendingCalls.value.push(call)
+              }
             }
           }
         }
+        // done 到达即本轮结束：pendingConfirmation 时立刻解除 streaming，
+        // 确认按钮无需等待 SSE 连接关闭即可点击，避免「要多点几次才确认」。
+        finishStream()
         break
       }
       case 'error': {
@@ -213,6 +277,8 @@ export const useAgentStore = defineStore('agent', () => {
 
   /** 组装 /ai/chat 请求体公共字段：对话 + 会话 + 页面上下文 + 动态模型。 */
   function baseBody(context: Record<string, unknown>): Record<string, unknown> {
+    const tid = context?.trip_id
+    if (tid) lastTripId.value = String(tid)
     return {
       messages: wireMessages(),
       conversation_id: conversationId.value || undefined,
@@ -245,7 +311,8 @@ export const useAgentStore = defineStore('agent', () => {
 
   /** 用户点「确认」：把写工具以 confirmToolCalls 回传 /ai/chat，后端走同一套权限校验执行。 */
   function confirm(calls: ToolCall[], context: Record<string, unknown>): void {
-    if (!calls.length || streaming.value) return
+    // 有待确认写工具时（pendingConfirmation done 已到）允许确认，即便 streaming 标志尚未归零。
+    if (!calls.length || (streaming.value && !pendingCalls.value.length)) return
     for (const c of calls) c.status = 'running'
     pendingCalls.value = []
     start({
@@ -325,18 +392,33 @@ export const useAgentStore = defineStore('agent', () => {
       // 逐条构建：工具结果行必须并入它对应的工具卡片。
       // 若用 rows.map 一次性生成，映射过程中 messages.value 仍是旧数组，结果会丢失。
       const built: ChatMessage[] = []
+      const allCalls = (): ToolCall[] => built.flatMap((m) => m.toolCalls ?? [])
+      const normCall = (raw: Record<string, unknown>, fallbackId: string): ToolCall => ({
+        toolCallId: String(raw.toolCallId ?? raw.id ?? '') || fallbackId,
+        name: String(raw.name ?? 'tool'),
+        arguments: (raw.arguments && typeof raw.arguments === 'object' ? raw.arguments : {}) as Record<string, unknown>,
+        needConfirm: false, status: 'done',
+      })
       rows.forEach((row, index) => {
-        let rawCalls = row.toolCalls
-        if (!rawCalls && row.tool_calls_json) {
-          try { rawCalls = JSON.parse(row.tool_calls_json) as HistoryRow['toolCalls'] } catch { rawCalls = [] }
+        let rawCalls: Record<string, unknown>[] = []
+        if (Array.isArray(row.toolCalls)) rawCalls = row.toolCalls as Record<string, unknown>[]
+        else if (row.tool_calls_json) {
+          try {
+            const parsed = JSON.parse(row.tool_calls_json)
+            if (Array.isArray(parsed)) rawCalls = parsed as Record<string, unknown>[]
+          } catch { rawCalls = [] }
         }
-        const toolCalls: ToolCall[] = (rawCalls ?? []).map((call, n) => ({
-          toolCallId: call.toolCallId || `h${index}-t${n}`,
-          name: call.name || 'tool', arguments: call.arguments ?? {}, needConfirm: false, status: 'done',
-        }))
-        if (row.role === 'tool' && row.toolCallId) {
+        const toolCalls: ToolCall[] = rawCalls.map((call, n) => normCall(call, `h${index}-t${n}`))
+        if (row.role === 'tool') {
           // 工具结果行：并入已有卡片，不再单独生成气泡
-          const call = built.flatMap((m) => m.toolCalls ?? []).find((item) => item.toolCallId === row.toolCallId)
+          const resultId = String(row.toolCallId ?? row.tool_call_id ?? '')
+          let call = resultId ? allCalls().find((item) => item.toolCallId === resultId) : undefined
+          // 兜底：id 缺失或不匹配时（早期文本工具调用），按同名且尚无结果的最近卡片并入
+          if (!call) {
+            const name = row.toolCalls?.[0]?.name || ''
+            const candidates = allCalls().filter((c) => c.result === undefined)
+            call = name ? [...candidates].reverse().find((c) => c.name === name) : candidates[candidates.length - 1]
+          }
           if (call) { call.result = row.toolResult ?? row.content; call.status = 'done' }
           return
         }

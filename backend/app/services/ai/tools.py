@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -28,6 +29,15 @@ from app.services.ai.audit import record
 from app.services.map.poi_adapter import search_poi
 
 _SKIP_COLUMNS = ("created_at", "updated_at", "deleted_at")
+
+_logger = logging.getLogger(__name__)
+
+
+def _has_coords(args: dict) -> bool:
+    try:
+        return args.get("lng") is not None and args.get("lat") is not None and float(args["lng"]) != 0.0 and float(args["lat"]) != 0.0
+    except (TypeError, ValueError):
+        return False
 
 TOOL_DEFS: dict[str, dict[str, Any]] = {
     "list_trips": {
@@ -69,6 +79,8 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
             "排程时必须指定落点：优先用 day_id，其次用 day_index（第几天，1 起算），"
             "再次用 date（YYYY-MM-DD）；行程日信息可用 get_trip_days 查询。"
             "多天行程必须把条目分散到不同天，不要全部落在同一天。"
+            "地点类条目请尽量提供精确的 name（或 title/address），有 WGS84 经纬度时"
+            "一并传 lng/lat 与 coord_system='WGS84'；若只给名称，后端会自动地理编码补全坐标。"
         ),
         "parameters": {
             "type": "object",
@@ -276,6 +288,48 @@ def _coerce(model: Any, arguments: dict, extra: dict) -> dict:
             if isinstance(column.type, (String, Text)):
                 data[name] = ""
     return data
+
+
+def _ensure_plan_item_coordinates(args: dict, trip_id: str, db, cfg) -> None:
+    """add_plan_item 缺少 lng/lat 时，用名称/地址 + 行程目的地做 POI 搜索补全 WGS84 坐标。
+
+    坐标缺失会导致地图无标记也无连线；后端尽量补全，失败（无 key / 无结果 / 异常）时
+    降级为不阻断写入，仅记录日志，避免地理编码服务抖动把对话打成 500。
+    """
+    if _has_coords(args):
+        args.setdefault("coord_system", "WGS84")
+        return
+    query = (
+        str(args.get("name") or "").strip()
+        or str(args.get("title") or "").strip()
+        or str(args.get("address") or "").strip()
+    )
+    if not query:
+        return
+    city = None
+    try:
+        from app.models.trip import Trip
+
+        trip = db.get(Trip, trip_id) if trip_id else None
+        city = getattr(trip, "destination", None) if trip else None
+    except Exception:  # noqa: BLE001
+        city = None
+    try:
+        results = search_poi(db, cfg, query=query, city=city, limit=1)
+    except Exception as exc:  # noqa: BLE001  地理编码不可用时降级，不打断写入
+        _logger.warning("add_plan_item geocode failed for %r: %s", query, exc)
+        return
+    if not results:
+        return
+    poi = results[0]
+    try:
+        args["lng"] = float(poi.get("lng"))
+        args["lat"] = float(poi.get("lat"))
+        args["coord_system"] = str(poi.get("coord_system") or "WGS84")
+        if not args.get("address") and poi.get("address"):
+            args["address"] = poi.get("address")
+    except (TypeError, ValueError):
+        return
 
 
 def _limit_arg(args: dict, default: int = 100) -> int:
@@ -742,6 +796,8 @@ class ToolRegistry:
         if name == "add_plan_item":
             from app.models.plan import PlanItem
 
+            # 缺坐标时用名称/地址补全 WGS84 坐标，保证地图有标记与连线
+            _ensure_plan_item_coordinates(args, trip_id, db, self.cfg)
             day_id = self._resolve_target_day(args, trip_id)
             data = _coerce(PlanItem, args, {"trip_id": trip_id, "id": new_id()})
             if "title" in data and not data["title"] and args.get("name"):

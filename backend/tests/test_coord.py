@@ -89,3 +89,34 @@ def test_aliases_and_unknown_system():
     assert "WGS84" in COORD_SYSTEMS and "CGCS2000" in COORD_SYSTEMS
     with pytest.raises(ValueError):
         transform(lng, lat, "MARS", "WGS84")
+
+
+def test_to_wgs84_then_from_wgs84_roundtrip_all_systems():
+    """任意国内坐标系存储的点：to_wgs84 归一化为 WGS84 后，再 from_wgs84 转回原
+    坐标系应回到原显示位置（<1m）。这是「标记与路线连线必然重合」的后端保证。"""
+    for lng, lat in POINTS:
+        for system in ("GCJ02", "BD09"):
+            stored_lng, stored_lat = from_wgs84(lng, lat, system)  # 模拟以 system 入库
+            w_lng, w_lat = to_wgs84(stored_lng, stored_lat, system)
+            assert _distance_m(lng, lat, w_lng, w_lat) < 1.0
+            d_lng, d_lat = from_wgs84(w_lng, w_lat, system)
+            assert _distance_m(stored_lng, stored_lat, d_lng, d_lat) < 1.0
+
+
+def test_from_wgs84_domestic_offset_for_all_targets():
+    """国内点渲染到任一国内底图都必须加偏；WGS84 / CGCS2000 直通。"""
+    lng, lat = POINTS[0]
+    for system in ("GCJ02", "BD09"):
+        d_lng, d_lat = from_wgs84(lng, lat, system)
+        # GCJ-02 偏移约 500m；BD-09 在其基础上再偏移，整体可达 ~1.4km
+        assert 50 < _distance_m(lng, lat, d_lng, d_lat) < 3000
+    assert from_wgs84(lng, lat, "WGS84") == (lng, lat)
+    assert from_wgs84(lng, lat, "CGCS2000") == (lng, lat)
+
+
+def test_overseas_pass_through_all_systems():
+    """境外点对所有坐标系的 to_wgs84 / from_wgs84 都直通，不加偏不减偏。"""
+    lng, lat = 139.6917, 35.6895  # 东京（中国境外）
+    for system in ("WGS84", "CGCS2000", "GCJ02", "BD09"):
+        assert to_wgs84(lng, lat, system) == (lng, lat)
+        assert from_wgs84(lng, lat, system) == (lng, lat)

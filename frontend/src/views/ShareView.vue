@@ -3,13 +3,20 @@
  *  GET /share/{token} 不需要登录；渲染行程、交通、预订、物品、可选费用与对外瞬间。
  *  全程只读，无任何编辑或登录入口；链接失效时给出统一中文提示。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   CalendarDays, MapPin, Route, Hotel, Backpack, Wallet, Camera,
   Check, X, Loader2, Image as ImageIcon,
 } from 'lucide-vue-next'
+import maplibregl from 'maplibre-gl'
+import type { Map as MlMap, Marker as MlMarker, StyleSpecification } from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
 import { api } from '@/lib/api'
+import {
+  fromWgs84, toWgs84Auto, normalizeCoordSystem, type CoordSystem,
+} from '@/lib/coord'
+import { ensureRouteLayers, type OverlayMarker } from '@/components/map/overlayRegistry'
 
 interface TripInfo {
   id: string
@@ -60,6 +67,26 @@ interface Moment {
   taken_at: string | null
   media_json: string | null
 }
+interface PlanItemShare {
+  id: string
+  title: string | null
+  subtitle: string | null
+  type: string | null
+  day_id: string | null
+  sort_key: string | null
+  lng: number | null
+  lat: number | null
+  coord_system: string | null
+}
+interface ShareMapConfig {
+  providerId: string
+  label: string
+  coordSystem: string
+  attribution: string
+  style: Record<string, unknown>
+  fallback?: boolean
+  ownerProviderId?: string | null
+}
 interface ShareSnapshot {
   trip: TripInfo
   transports: Transport[]
@@ -67,6 +94,8 @@ interface ShareSnapshot {
   packing: PackingGroup[]
   expenses: Expense[] | null
   moments: Moment[]
+  plan_items: PlanItemShare[]
+  map: ShareMapConfig | null
   generated_at: string
 }
 
@@ -77,6 +106,30 @@ const loading = ref(true)
 const error = ref('')
 /** 点击瞬间图片放大查看（纯只读交互）。 */
 const previewUrl = ref('')
+
+/** 公开路线地图：匿名加载后端直连瓦片，坐标按 map.coordSystem 转换后绘制。 */
+const mapContainer = ref<HTMLElement | null>(null)
+const mapError = ref('')
+let shareMap: MlMap | null = null
+let shareMarkers: MlMarker[] = []
+
+/** 把分享返回的 plan_items 归一化为 WGS84 OverlayMarker（与 MapPane 共用 toWgs84Auto 入口）。 */
+const locatedItems = computed<OverlayMarker[]>(() => {
+  return (data.value?.plan_items ?? [])
+    .filter((i) => i && typeof i.lng === 'number' && typeof i.lat === 'number'
+      && Number.isFinite(i.lng) && Number.isFinite(i.lat))
+    .map((i) => {
+      const [lng, lat] = toWgs84Auto(i.lng as number, i.lat as number, i.coord_system)
+      return {
+        id: String(i.id),
+        lng,
+        lat,
+        title: String(i.title ?? i.subtitle ?? '地点'),
+        meta: { type: i.type ?? null, day_id: i.day_id ?? null },
+      }
+    })
+})
+const hasMap = computed(() => Boolean(data.value?.map) && locatedItems.value.length > 0)
 
 const statusLabel: Record<string, string> = {
   planned: '计划中', ongoing: '进行中', completed: '已完成', archived: '已归档',
@@ -143,15 +196,100 @@ function hasPacking(): boolean {
   return Boolean(data.value?.packing?.length)
 }
 
+function createShareMarkerEl(title: string): HTMLElement {
+  const el = document.createElement('button')
+  el.type = 'button'
+  el.className = 'ft-share-marker'
+  el.title = title
+  const dot = document.createElement('span')
+  dot.className = 'ft-share-marker__dot'
+  const label = document.createElement('span')
+  label.className = 'ft-share-marker__label'
+  label.textContent = title
+  el.append(dot, label)
+  return el
+}
+
+/** marker 与路线折线共用同一个底图 coord，确保二者必然重合。 */
+function rebuildShareMarkers(pts: OverlayMarker[], coord: CoordSystem): void {
+  if (!shareMap) return
+  for (const mk of shareMarkers) mk.remove()
+  shareMarkers = []
+  for (const m of pts) {
+    const [x, y] = fromWgs84(m.lng, m.lat, coord)
+    const marker = new maplibregl.Marker({ element: createShareMarkerEl(m.title), anchor: 'bottom' })
+      .setLngLat([x, y])
+      .addTo(shareMap)
+    shareMarkers.push(marker)
+  }
+}
+
+function fitShareMap(pts: OverlayMarker[], coord: CoordSystem): void {
+  if (!shareMap || !pts.length) return
+  if (pts.length > 1) {
+    const bounds = new maplibregl.LngLatBounds()
+    for (const m of pts) bounds.extend(fromWgs84(m.lng, m.lat, coord))
+    shareMap.fitBounds(bounds, { padding: 48, maxZoom: 13, duration: 0 })
+  } else {
+    shareMap.setCenter(fromWgs84(pts[0].lng, pts[0].lat, coord))
+    shareMap.setZoom(11)
+  }
+}
+
+function disposeShareMap(): void {
+  for (const mk of shareMarkers) mk.remove()
+  shareMarkers = []
+  if (shareMap) {
+    try { shareMap.remove() } catch { /* 已销毁，忽略 */ }
+    shareMap = null
+  }
+}
+
+/** 数据就绪后初始化地图：路线 source 与 marker 共用同一个底图 coord。 */
+function initShareMap(): void {
+  disposeShareMap()
+  const d = data.value
+  if (!mapContainer.value || !d || !d.map) return
+  const pts = locatedItems.value
+  if (!pts.length) return
+  const coord: CoordSystem = normalizeCoordSystem(d.map.coordSystem)
+  try {
+    shareMap = new maplibregl.Map({
+      container: mapContainer.value,
+      style: d.map.style as unknown as string | StyleSpecification,
+      center: [104.2, 35.9],
+      zoom: 3.2,
+      attributionControl: {},
+    })
+    shareMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+    shareMap.on('load', () => {
+      if (!shareMap) return
+      // 路线 source 与 DOM marker 同一 coord → 标记与连线始终重合
+      ensureRouteLayers(shareMap, pts, coord)
+      rebuildShareMarkers(pts, coord)
+      fitShareMap(pts, coord)
+    })
+    shareMap.on('error', () => { /* 瓦片 404 等不阻塞使用 */ })
+  } catch (e) {
+    mapError.value = (e as Error)?.message || '地图初始化失败'
+  }
+}
+
 onMounted(async () => {
   try {
     data.value = await api.get<ShareSnapshot>(`/share/${encodeURIComponent(token.value)}`)
+    await nextTick()
+    initShareMap()
   } catch {
     // 无论后端返回何种错误码，分享页统一给出该中文提示，不泄露细节
     error.value = '分享链接无效或已过期'
   } finally {
     loading.value = false
   }
+})
+
+onBeforeUnmount(() => {
+  disposeShareMap()
 })
 </script>
 
@@ -202,6 +340,22 @@ onMounted(async () => {
               <span class="inline-flex items-center gap-1">
                 <CalendarDays class="h-3.5 w-3.5 text-primary" />
                 {{ formatDay(data.trip.start_date) }} — {{ formatDay(data.trip.end_date) }}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 行程路线地图（公开只读，匿名加载后端直连瓦片） -->
+        <section v-if="hasMap" class="space-y-2">
+          <h2 class="flex items-center gap-2 text-sm font-semibold"><MapPin class="h-4 w-4 text-primary" /> 行程路线地图</h2>
+          <div class="relative h-[380px] w-full overflow-hidden rounded-lg border border-border bg-muted/40">
+            <div ref="mapContainer" class="h-full w-full" />
+            <p v-if="mapError" class="absolute bottom-8 left-1/2 z-10 max-w-[80%] -translate-x-1/2 rounded-lg border border-destructive/40 bg-card px-2 py-1 text-[11px] text-destructive shadow-sm">
+              {{ mapError }}
+            </p>
+            <div class="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center px-2">
+              <span class="rounded bg-card/85 px-1.5 py-0.5 text-center text-[10px] leading-tight text-foreground/80 shadow-sm">
+                {{ data?.map?.attribution }}
               </span>
             </div>
           </div>
@@ -330,7 +484,7 @@ onMounted(async () => {
 
         <!-- 全部分区都为空时的兜底 -->
         <div
-          v-if="!data.transports?.length && !data.bookings?.length && !hasPacking() && data.expenses === null && !hasMoments()"
+          v-if="!hasMap && !data.transports?.length && !data.bookings?.length && !hasPacking() && data.expenses === null && !hasMoments()"
           class="rounded-lg border border-dashed border-border bg-card/50 px-6 py-10 text-center"
         >
           <ImageIcon class="mx-auto mb-2 h-7 w-7 text-muted-foreground" />
@@ -358,3 +512,38 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style>
+/* 动态插入的 DOM Marker 不受 scoped 作用域影响，使用带前缀的全局类。 */
+.ft-share-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  color: #1c211f;
+}
+.ft-share-marker__dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #0e9f8e;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  flex: none;
+}
+.ft-share-marker__label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e4e8e5;
+}
+</style>

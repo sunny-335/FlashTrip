@@ -488,3 +488,30 @@ def test_master_switch_still_kills_everything():
     registry = ToolRegistry(cfg=cfg)
     assert registry.definitions() == []
     assert ToolRegistry.config(cfg)["writeEnabled"] is False
+
+
+# ---------------------------------------------------------------- 新增：文本工具调用稳定 id（历史可还原）
+def test_assign_stable_tool_call_ids_fills_empty_ids():
+    """缺少 id 的工具调用（多为文本形式拦截）必须补稳定 id，已有 id 不被覆盖。"""
+    from app.services.ai.gateway import _assign_stable_tool_call_ids
+
+    calls = [{"id": "", "name": "get_weather"}, {"id": "keep-me", "name": "x"}, {"name": "y"}]
+    out = _assign_stable_tool_call_ids(calls)
+    assert out is calls  # 原地修改，与落库/collected 共享同一对象
+    assert all(c.get("id") for c in out)
+    assert out[1]["id"] == "keep-me"  # 已有 id 保留
+    assert out[0]["id"] != out[2]["id"]  # 补的 id 互不相同
+
+
+def test_collected_tool_call_id_matches_chat_stream_derivation():
+    """_chat_stream 用 str(tc.get('id') or new_id()) 推导 tool 结果行的 tool_call_id；
+    网关先补 id 后两边必须一致，否则历史 tool 结果无法并入对应卡片。"""
+    from app.core.security import new_id
+    from app.services.ai.gateway import _assign_stable_tool_call_ids
+
+    collected = [{"id": "", "name": "add_plan_item", "arguments": "{}"}]
+    _assign_stable_tool_call_ids(collected)
+    tc = collected[0]
+    # 与 app.api.v1.ai._chat_stream 中 call_id 的推导式保持一致
+    call_id = str(tc.get("id") or new_id())
+    assert call_id and call_id == tc["id"]
