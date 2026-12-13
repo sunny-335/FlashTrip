@@ -26,6 +26,8 @@ const router = useRouter()
 const overview = ref<TripOverview | null>(null)
 const loading = ref(true)
 const error = ref('')
+const overviewLoading = ref(false)
+const overviewError = ref('')
 
 const statusLabel: Record<string, string> = {
   planned: '计划中', ongoing: '进行中', completed: '已完成', archived: '已归档',
@@ -57,11 +59,24 @@ const peopleSummary = computed(() => {
   return parts.join(' · ')
 })
 
+async function loadOverview(tripId: string) {
+  overviewLoading.value = true
+  overviewError.value = ''
+  try {
+    overview.value = await tripStore.overview(tripId)
+  } catch (e) {
+    overviewError.value = e instanceof ApiError ? e.message : (e as Error).message
+  } finally {
+    overviewLoading.value = false
+  }
+}
+
 onMounted(async () => {
   try {
     await tripStore.load('all')
     const focus = tripStore.currentTrip ?? tripStore.trips[0]
-    if (focus) overview.value = await tripStore.overview(focus.id)
+    // 列表完成后立即渲染，统计请求在后台更新局部卡片，不阻塞首屏。
+    if (focus) void loadOverview(focus.id)
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : (e as Error).message
   } finally {
@@ -105,11 +120,14 @@ function openTrip(id: string) {
             <component :is="s.icon" class="h-4 w-4" />
           </span>
           <div>
-            <p class="text-xl font-bold leading-tight">{{ s.value }}</p>
+            <p class="text-xl font-bold leading-tight">{{ overviewLoading ? '…' : overview ? s.value : '—' }}</p>
             <p class="text-[11px] text-muted-foreground">{{ s.label }}</p>
           </div>
         </Card>
       </div>
+      <p v-if="overviewError" class="rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
+        行程统计加载失败：{{ overviewError }}
+      </p>
 
       <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <!-- 当前/焦点行程 -->

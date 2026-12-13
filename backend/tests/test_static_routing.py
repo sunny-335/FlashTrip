@@ -14,18 +14,21 @@ def test_spa_root_returns_index(client):
     resp = client.get("/")
     assert resp.status_code == 200
     assert "FlashTrip" in resp.text
+    assert resp.headers["cache-control"] == "no-cache"
 
 
 def test_spa_deep_link_returns_index(client):
     resp = client.get("/trips/abc/plan")
     assert resp.status_code == 200
     assert "FlashTrip" in resp.text
+    assert resp.headers["cache-control"] == "no-cache"
 
 
 def test_assets_are_served(client):
     resp = client.get("/assets/app.js")
     assert resp.status_code == 200
     assert "test asset" in resp.text
+    assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 def test_api_prefix_guard(client):

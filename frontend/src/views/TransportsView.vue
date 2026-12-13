@@ -14,6 +14,7 @@ import Dialog from '@/components/ui/Dialog.vue'
 import Badge from '@/components/ui/Badge.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 
 interface Transport {
   id: string
@@ -27,7 +28,6 @@ interface Transport {
   coord_system: string
   depart_at: string | null
   arrive_at: string | null
-  carrier: string | null
   seat: string | null
   price: number | null
   sort_key: string
@@ -56,12 +56,14 @@ const planOptions = ref<PlanOptions>({ days: [], items: [] })
 const dayFilter = ref('')
 
 const modeOptions = [
-  { value: 'flight', label: '飞机' }, { value: 'train', label: '火车 / 高铁' },
+  { value: 'flight', label: '飞机' },
+  { value: 'high_speed_rail', label: '高铁 / 动车' },
+  { value: 'rail', label: '普通火车' },
   { value: 'car', label: '自驾' }, { value: 'bus', label: '大巴' },
   { value: 'ferry', label: '轮渡' }, { value: 'walk', label: '步行' },
   { value: 'other', label: '其他' },
 ]
-const modeLabel = (v: string) => modeOptions.find((o) => o.value === v)?.label ?? v
+const modeLabel = (v: string) => v === 'train' ? '火车' : (modeOptions.find((o) => o.value === v)?.label ?? v)
 
 /** 表单下拉：首项为「不关联」，其值为空串，提交时转 null。 */
 const daySelectOptions = computed(() => [
@@ -98,8 +100,10 @@ function itemName(id: string | null): string {
 
 function emptyForm() {
   return {
-    mode: 'train', from_name: '', to_name: '', from_lng: '', from_lat: '',
-    to_lng: '', to_lat: '', depart_at: '', arrive_at: '', carrier: '', seat: '', price: '',
+    mode: 'high_speed_rail', from_name: '', to_name: '',
+    from_lng: null as number | null, from_lat: null as number | null,
+    to_lng: null as number | null, to_lat: null as number | null,
+    depart_at: '', arrive_at: '', seat: '', price: '',
     day_id: '', plan_item_id: '',
   }
 }
@@ -135,14 +139,36 @@ function openCreate() {
 function openEdit(t: Transport) {
   editingId.value = t.id
   Object.assign(form, {
-    mode: t.mode || 'other', from_name: t.from_name || '', to_name: t.to_name || '',
-    from_lng: t.from_lng === null ? '' : String(t.from_lng), from_lat: t.from_lat === null ? '' : String(t.from_lat),
-    to_lng: t.to_lng === null ? '' : String(t.to_lng), to_lat: t.to_lat === null ? '' : String(t.to_lat),
+    mode: t.mode === 'train' ? 'rail' : (t.mode || 'other'),
+    from_name: t.from_name || '', to_name: t.to_name || '',
+    from_lng: t.from_lng, from_lat: t.from_lat, to_lng: t.to_lng, to_lat: t.to_lat,
     depart_at: toLocalInput(t.depart_at), arrive_at: toLocalInput(t.arrive_at),
-    carrier: t.carrier || '', seat: t.seat || '', price: t.price === null ? '' : String(t.price),
+    seat: t.seat || '', price: t.price === null ? '' : String(t.price),
     day_id: t.day_id || '', plan_item_id: t.plan_item_id || '',
   })
   dialogOpen.value = true
+}
+
+function selectFrom(location: LocationSelection) {
+  form.from_name = location.name
+  form.from_lng = location.lng
+  form.from_lat = location.lat
+}
+
+function selectTo(location: LocationSelection) {
+  form.to_name = location.name
+  form.to_lng = location.lng
+  form.to_lat = location.lat
+}
+
+function clearFromCoordinates() {
+  form.from_lng = null
+  form.from_lat = null
+}
+
+function clearToCoordinates() {
+  form.to_lng = null
+  form.to_lat = null
 }
 
 function num(v: string): number | null {
@@ -153,11 +179,11 @@ function num(v: string): number | null {
 function body() {
   return {
     mode: form.mode, from_name: form.from_name || null, to_name: form.to_name || null,
-    // 用户输入的经纬度按 WGS84 坐标系标记（与后端约定一致）
-    from_lng: num(form.from_lng), from_lat: num(form.from_lat),
-    to_lng: num(form.to_lng), to_lat: num(form.to_lat), coord_system: 'WGS84',
+    // 坐标只由可靠 POI 选择回填，手动修改名称会清空对应旧坐标。
+    from_lng: form.from_lng, from_lat: form.from_lat,
+    to_lng: form.to_lng, to_lat: form.to_lat, coord_system: 'WGS84',
     depart_at: form.depart_at || null, arrive_at: form.arrive_at || null,
-    carrier: form.carrier || null, seat: form.seat || null, price: num(form.price),
+    seat: form.seat || null, price: num(form.price),
     day_id: form.day_id || null, plan_item_id: form.plan_item_id || null,
   }
 }
@@ -233,11 +259,10 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
             <div class="grid grid-cols-2 gap-2 rounded-lg bg-muted/35 p-3 text-xs">
               <div><p class="text-[10px] text-muted-foreground">出发时间</p><p class="mt-1 font-medium text-foreground">{{ formatDate(t.depart_at) || '待安排' }}</p></div>
               <div><p class="text-[10px] text-muted-foreground">到达时间</p><p class="mt-1 font-medium text-foreground">{{ formatDate(t.arrive_at) || '待安排' }}</p></div>
-              <div v-if="t.carrier"><p class="text-[10px] text-muted-foreground">承运方</p><p class="mt-1 truncate font-medium text-foreground">{{ t.carrier }}</p></div>
               <div v-if="t.seat"><p class="text-[10px] text-muted-foreground">车次 / 座位</p><p class="mt-1 truncate font-medium text-foreground">{{ t.seat }}</p></div>
             </div>
             <p v-if="itemName(t.plan_item_id)" class="flex items-center gap-1.5 truncate text-xs text-muted-foreground"><MapPin class="size-3.5 shrink-0" />关联地点：{{ itemName(t.plan_item_id) }}</p>
-            <p v-if="t.from_lng !== null || t.to_lng !== null" class="flex items-center gap-1 text-[10px] text-muted-foreground"><MapPin class="size-3" />已记录 {{ t.coord_system }} 坐标</p>
+            <p v-if="t.from_lng !== null || t.to_lng !== null" class="flex items-center gap-1 text-[10px] text-muted-foreground"><MapPin class="size-3" />已记录起终点的 {{ t.coord_system }} 坐标</p>
           </div>
           <div class="flex justify-end gap-1.5 border-t border-border px-4 py-3">
             <Button variant="outline" size="sm" @click="openEdit(t)"><Pencil class="h-3.5 w-3.5" /> 编辑</Button>
@@ -249,22 +274,33 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
 
     <Dialog v-model="dialogOpen" :title="editingId ? '编辑交通段落' : '新增交通段落'" width="max-w-lg">
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div class="space-y-1"><label class="text-xs font-medium">方式</label><Select v-model="form.mode" :options="modeOptions" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">承运方</label><Input v-model="form.carrier" placeholder="航司 / 铁路局" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">起点名称</label><Input v-model="form.from_name" placeholder="例如：杭州东站" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">终点名称</label><Input v-model="form.to_name" placeholder="例如：黄山北站" /></div>
+        <div class="space-y-1"><label class="text-xs font-medium">交通方式</label><Select v-model="form.mode" :options="modeOptions" /></div>
+        <div class="space-y-1"><label class="text-xs font-medium">车次 / 航班 / 座位</label><Input v-model="form.seat" placeholder="例如：G1234 · 05车 08A" /></div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium">出发地</label>
+          <LocationAutocomplete
+            v-model="form.from_name"
+            placeholder="搜索车站、机场或地点"
+            @select="selectFrom"
+            @clear="clearFromCoordinates"
+          />
+        </div>
+        <div class="space-y-1">
+          <label class="text-xs font-medium">目的地</label>
+          <LocationAutocomplete
+            v-model="form.to_name"
+            placeholder="搜索到达车站、机场或地点"
+            @select="selectTo"
+            @clear="clearToCoordinates"
+          />
+        </div>
         <div class="space-y-1"><label class="text-xs font-medium">出发时间</label><Input v-model="form.depart_at" type="datetime-local" /></div>
         <div class="space-y-1"><label class="text-xs font-medium">到达时间</label><Input v-model="form.arrive_at" type="datetime-local" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">座位 / 车次</label><Input v-model="form.seat" placeholder="可选" /></div>
         <div class="space-y-1"><label class="text-xs font-medium">价格</label><Input v-model="form.price" type="number" step="0.01" placeholder="0.00" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">起点经度</label><Input v-model="form.from_lng" type="number" step="any" placeholder="全球通用坐标系经度" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">起点纬度</label><Input v-model="form.from_lat" type="number" step="any" placeholder="全球通用坐标系纬度" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">终点经度</label><Input v-model="form.to_lng" type="number" step="any" placeholder="全球通用坐标系经度" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">终点纬度</label><Input v-model="form.to_lat" type="number" step="any" placeholder="全球通用坐标系纬度" /></div>
         <div class="space-y-1"><label class="text-xs font-medium">所属行程日</label><Select v-model="form.day_id" :options="daySelectOptions" /></div>
-        <div class="space-y-1"><label class="text-xs font-medium">关联地点</label><Select v-model="form.plan_item_id" :options="itemSelectOptions" /></div>
+        <div class="space-y-1 sm:col-span-2"><label class="text-xs font-medium">关联行程地点</label><Select v-model="form.plan_item_id" :options="itemSelectOptions" /></div>
       </div>
-      <p class="mt-2 text-[10px] text-muted-foreground">坐标以全球通用坐标系（WGS84）保存；渲染地图时会按底图坐标系自动换算。</p>
+      <p class="mt-2 text-[10px] text-muted-foreground">选择起终点搜索结果自动记录 WGS84 坐标；手动输入不会生成坐标。</p>
       <template #footer>
         <Button variant="outline" size="sm" :disabled="saving" @click="dialogOpen = false">取消</Button>
         <Button size="sm" :disabled="saving" @click="save"><Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" /> 保存</Button>

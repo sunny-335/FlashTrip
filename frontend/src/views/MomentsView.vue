@@ -16,6 +16,7 @@ import Dialog from '@/components/ui/Dialog.vue'
 import Badge from '@/components/ui/Badge.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 
 interface Moment {
   id: string
@@ -52,7 +53,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 
 function emptyForm() {
   return {
-    content: '', mood: '', lng: '', lat: '', taken_at: '',
+    content: '', mood: '', location: '', lng: null as number | null, lat: null as number | null,
+    taken_at: '',
     mediaIds: [] as string[], is_public: false,
   }
 }
@@ -108,8 +110,8 @@ function openCreate() {
 function openEdit(m: Moment) {
   editingId.value = m.id
   Object.assign(form, {
-    content: m.content || '', mood: m.mood || '',
-    lng: m.lng === null ? '' : String(m.lng), lat: m.lat === null ? '' : String(m.lat),
+    content: m.content || '', mood: m.mood || '', location: '',
+    lng: m.lng, lat: m.lat,
     taken_at: toLocalInput(m.taken_at), mediaIds: parseMedia(m.media_json),
     is_public: Boolean(m.is_public),
   })
@@ -117,15 +119,21 @@ function openEdit(m: Moment) {
   dialogOpen.value = true
 }
 
-function num(v: string): number | null {
-  if (v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? n : null
+function selectLocation(location: LocationSelection) {
+  form.location = location.name
+  form.lng = location.lng
+  form.lat = location.lat
 }
+
+function clearCoordinates() {
+  form.lng = null
+  form.lat = null
+}
+
 function body() {
   return {
     content: form.content || null, mood: form.mood || null,
-    lng: num(form.lng), lat: num(form.lat), coord_system: 'WGS84',
+    lng: form.lng, lat: form.lat, coord_system: 'WGS84',
     taken_at: form.taken_at || null,
     media_json: form.mediaIds.length ? JSON.stringify(form.mediaIds) : null,
     is_public: form.is_public,
@@ -220,7 +228,7 @@ onMounted(() => { void Promise.all([load(), loadDefaultPublic()]) })
                   <Eye class="mr-0.5 inline h-2.5 w-2.5" />{{ m.is_public ? '对外展示' : '仅自己可见' }}
                 </Badge>
                 <span v-if="m.lng !== null && m.lat !== null" class="flex items-center gap-0.5">
-                  <MapPin class="h-3 w-3" /> {{ m.lng.toFixed(4) }}, {{ m.lat.toFixed(4) }} · {{ m.coord_system }} 坐标系
+                  <MapPin class="h-3 w-3" /> 已记录地点 · {{ m.coord_system }}
                 </span>
               </div>
             </div>
@@ -267,8 +275,19 @@ onMounted(() => { void Promise.all([load(), loadDefaultPublic()]) })
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div class="space-y-1"><label class="text-xs font-medium">心情标签</label><Input v-model="form.mood" placeholder="例如：晴朗" /></div>
           <div class="space-y-1"><label class="text-xs font-medium">时间</label><Input v-model="form.taken_at" type="datetime-local" /></div>
-          <div class="space-y-1"><label class="text-xs font-medium">经度</label><Input v-model="form.lng" type="number" step="any" placeholder="全球通用坐标系经度" /></div>
-          <div class="space-y-1"><label class="text-xs font-medium">纬度</label><Input v-model="form.lat" type="number" step="any" placeholder="全球通用坐标系纬度" /></div>
+          <div class="space-y-1 sm:col-span-2">
+            <label class="text-xs font-medium">地点</label>
+            <LocationAutocomplete
+              v-model="form.location"
+              placeholder="搜索并选择拍摄地点"
+              :disabled="saving || uploading"
+              @select="selectLocation"
+              @clear="clearCoordinates"
+            />
+            <p class="text-[10px] text-muted-foreground">
+              {{ form.lng !== null && form.lat !== null ? '已记录所选地点的 WGS84 坐标' : '仅选择搜索结果会记录坐标，手动输入不会生成坐标' }}
+            </p>
+          </div>
         </div>
 
         <!-- 图片管理与上传 -->

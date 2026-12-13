@@ -10,6 +10,7 @@ import { useRoute } from 'vue-router'
 import { Wallet, Plus, Trash2, Pencil, Loader2, CalendarDays, Users, ArrowRightLeft, RefreshCw, Target } from 'lucide-vue-next'
 import { api, ApiError } from '@/lib/api'
 import { formatDate, formatMoney } from '@/lib/utils'
+import { useTripStore, type Trip } from '@/stores/trip'
 import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
@@ -66,15 +67,21 @@ interface PlanItem { id: string; title: string | null; type: string | null; day_
 interface PlanOptions { days: PlanDay[]; items: PlanItem[] }
 
 const route = useRoute()
+const tripStore = useTripStore()
 const tripId = computed(() => String(route.params.tripId ?? ''))
 const base = computed(() => `/trips/${encodeURIComponent(tripId.value)}/expenses`)
 const items = ref<Expense[]>([])
-interface BudgetComparison { total_budget: number | null; total_spent: number; total_remaining: number | null; by_category: { category: string; budget: number | null; spent: number; remaining: number | null; over_budget: boolean }[] }
+interface BudgetComparison { total_budget: number | null; total_spent: number; total_remaining: number | null; total_usage_rate: number | null; by_category: { category: string; budget: number | null; spent: number; remaining: number | null; over_budget: boolean; usage_rate: number | null }[] }
+interface BudgetData { total_budget: number | null; categories: { category: string; amount: number; note: string | null }[] }
 const budget = ref<BudgetComparison | null>(null)
+const budgetData = ref<BudgetData | null>(null)
 const budgetInput = ref('')
+const categoryBudgetInputs = reactive<Record<string, string>>({})
 const budgetSaving = ref(false)
 const summary = ref<Summary | null>(null)
 const splitSummary = ref<SplitSummary | null>(null)
+const travelerCount = ref(1)
+const isSolo = computed(() => travelerCount.value <= 1)
 const loading = ref(false)
 const error = ref('')
 const dialogOpen = ref(false)
@@ -162,32 +169,82 @@ async function loadPlanOptions() {
   }
 }
 
+function syncBudgetInputs(data: BudgetData | null) {
+  budgetData.value = data
+  budgetInput.value = data?.total_budget == null ? '' : String(data.total_budget)
+  for (const option of categoryOptions) {
+    const row = data?.categories.find((item) => item.category === option.value)
+    categoryBudgetInputs[option.value] = row == null ? '' : String(row.amount)
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   const url = dayFilter.value ? `${base.value}?day_id=${encodeURIComponent(dayFilter.value)}` : base.value
+  const tripUrl = `/trips/${encodeURIComponent(tripId.value)}`
+  const knownTrip = tripStore.trips.find((trip) => trip.id === tripId.value)
+  const tripRequest = knownTrip ? Promise.resolve(knownTrip) : api.get<Trip>(tripUrl)
+  const splitRequest = tripRequest.then((trip) =>
+    Number(trip.traveler_count ?? 1) > 1
+      ? api.get<SplitSummary>(`${base.value}/split-summary`).catch(() => null)
+      : Promise.resolve(null),
+  )
   try {
-    const [list, sum, split, comparison] = await Promise.all([
+    const [list, sum, split, comparison, details, trip] = await Promise.all([
       api.get<Expense[]>(url),
       api.get<Summary>(`${base.value}/summary`).catch(() => null),
-      api.get<SplitSummary>(`${base.value}/split-summary`).catch(() => null),
-      api.get<BudgetComparison>(`/trips/${encodeURIComponent(tripId.value)}/budget/comparison`).catch(() => null),
+      splitRequest,
+      api.get<BudgetComparison>(`${tripUrl}/budget/comparison`).catch(() => null),
+      api.get<BudgetData>(`${tripUrl}/budget`).catch(() => null),
+      tripRequest,
     ])
     items.value = list ?? []
     summary.value = sum
-    splitSummary.value = split
+    travelerCount.value = Number(trip.traveler_count ?? 1) || 1
+    splitSummary.value = travelerCount.value > 1 ? split : null
     budget.value = comparison
-    budgetInput.value = comparison?.total_budget == null ? '' : String(comparison.total_budget)
+    syncBudgetInputs(details)
   } catch (e) { error.value = messageOf(e) } finally { loading.value = false }
 }
 
 function onFilterChange() { void load() }
 
 async function saveBudget() {
+  const categories = []
+  for (const option of categoryOptions) {
+    const raw = categoryBudgetInputs[option.value] ?? ''
+    if (raw === '') continue
+    const amount = Number(raw)
+    if (!Number.isFinite(amount) || amount < 0) {
+      error.value = `请填写有效的${option.label}预算`
+      return
+    }
+    categories.push({ category: option.value, amount })
+  }
+  const total = budgetInput.value === '' ? null : Number(budgetInput.value)
+  if (total !== null && (!Number.isFinite(total) || total < 0)) {
+    error.value = '请填写有效的总预算'
+    return
+  }
+
   budgetSaving.value = true
+  error.value = ''
+  const tripUrl = `/trips/${encodeURIComponent(tripId.value)}`
   try {
-    await api.put(`/trips/${encodeURIComponent(tripId.value)}/budget`, { total_budget: budgetInput.value === '' ? null : Number(budgetInput.value) })
-    budget.value = await api.get<BudgetComparison>(`/trips/${encodeURIComponent(tripId.value)}/budget/comparison`)
+    const previous = new Set(budgetData.value?.categories.map((row) => row.category) ?? [])
+    const retained = new Set(categories.map((row) => row.category))
+    const removed = [...previous].filter((category) => !retained.has(category))
+    const [details] = await Promise.all([
+      api.put<BudgetData>(`${tripUrl}/budget`, { total_budget: total, categories }),
+      ...removed.map((category) => api.del(`${tripUrl}/budget/categories/${encodeURIComponent(category)}`)),
+    ])
+    const [latestDetails, comparison] = await Promise.all([
+      removed.length ? api.get<BudgetData>(`${tripUrl}/budget`) : Promise.resolve(details),
+      api.get<BudgetComparison>(`${tripUrl}/budget/comparison`),
+    ])
+    budget.value = comparison
+    syncBudgetInputs(latestDetails)
   } catch (e) { error.value = messageOf(e) } finally { budgetSaving.value = false }
 }
 
@@ -214,13 +271,14 @@ function num(v: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 function body() {
-  return {
+  const payload: Record<string, unknown> = {
     category: form.category, amount: form.amount === '' ? 0 : Number(form.amount),
     currency: form.currency || 'CNY', exchange_rate: num(form.exchange_rate),
     paid_by: form.paid_by || null, occurred_at: form.occurred_at || null, note: form.note || null,
     day_id: form.day_id || null, plan_item_id: form.plan_item_id || null,
-    split_mode: form.split_mode,
   }
+  if (!isSolo.value) payload.split_mode = form.split_mode
+  return payload
 }
 
 async function save() {
@@ -249,6 +307,26 @@ const topCategories = computed(() => {
   return Object.entries(s.byCategory).sort((a, b) => b[1] - a[1]).slice(0, 6)
 })
 
+const categoryRows = computed(() => categoryOptions.map((option) => {
+  const row = budget.value?.by_category.find((item) => item.category === option.value)
+  const spent = row?.spent ?? 0
+  const raw = categoryBudgetInputs[option.value] ?? ''
+  const amount = raw === '' ? null : Number(raw)
+  const validBudget = amount !== null && Number.isFinite(amount) && amount >= 0
+  const remaining = validBudget ? amount - spent : null
+  return {
+    ...option,
+    spent,
+    remaining,
+    over_budget: remaining !== null && remaining < 0,
+    usage_rate: validBudget && amount > 0 ? spent / amount * 100 : null,
+  }
+}))
+
+function usageWidth(value: number | null): string {
+  return `${Math.min(100, Math.max(0, value ?? 0))}%`
+}
+
 // ---------------------------------------------------------------- 单笔费用分账
 interface SplitRow { id: string; name: string; is_child: boolean; family: string; share: number }
 const splitTarget = ref<Expense | null>(null)
@@ -267,6 +345,7 @@ function participantName(id: string): string {
 }
 
 function openSplit(x: Expense) {
+  if (isSolo.value) return
   splitTarget.value = x
   splitForm.split_mode = x.split_mode || 'equal'
   splitForm.child_free = x.split_mode === 'child_free'
@@ -357,7 +436,18 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
           <p v-if="!Object.keys(summary.byCurrency).length" class="text-xs text-muted-foreground">暂无数据</p>
         </div>
       </Card>
-      <Card>
+      <Card v-if="isSolo">
+        <p class="mb-2 flex items-center gap-1 text-[11px] text-muted-foreground"><Target class="h-3 w-3" /> 预算健康度</p>
+        <template v-if="budget?.total_budget != null">
+          <p class="text-xs text-foreground">已使用 {{ budget.total_usage_rate ?? 0 }}%</p>
+          <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+            <div class="h-full rounded-full transition-all" :class="budget.total_remaining != null && budget.total_remaining < 0 ? 'bg-destructive' : 'bg-primary'" :style="{ width: usageWidth(budget.total_usage_rate) }" />
+          </div>
+          <p class="mt-1.5 text-[11px] text-muted-foreground">{{ budget.total_remaining != null && budget.total_remaining < 0 ? '已超出总预算' : `剩余 ${money(budget.total_remaining)}` }}</p>
+        </template>
+        <p v-else class="text-xs text-muted-foreground">设置总预算与分类预算，随时掌握旅行开销。</p>
+      </Card>
+      <Card v-else>
         <p class="mb-2 flex items-center gap-1 text-[11px] text-muted-foreground"><Users class="h-3 w-3" /> 分账概览</p>
         <p class="text-xs text-foreground">主要方式：{{ splitModeLabel(summary.splitMode) }}</p>
         <p class="mt-1 text-xs text-muted-foreground">参与 {{ summary.participants?.length ?? 0 }} 人</p>
@@ -370,19 +460,50 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
       </Card>
     </div>
 
-    <Card class="space-y-3">
+    <Card class="space-y-4 overflow-hidden border-primary/10 bg-gradient-to-br from-card via-card to-primary/[0.035]">
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <div><h2 class="flex items-center gap-2 text-sm font-semibold"><Target class="h-4 w-4 text-primary" /> 行程预算</h2><p class="mt-1 text-xs text-muted-foreground">预算对比数据由预算 API 提供</p></div>
-        <div class="flex items-center gap-2"><Input v-model="budgetInput" type="number" min="0" step="0.01" class="w-36" placeholder="总预算（元）" /><Button size="sm" :disabled="budgetSaving" @click="saveBudget">保存预算</Button></div>
+        <div>
+          <h2 class="flex items-center gap-2 text-sm font-semibold"><Target class="h-4 w-4 text-primary" /> 详细预算</h2>
+          <p class="mt-1 text-xs text-muted-foreground">为整个行程和每类开销设置预算，留空表示不限制</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <Input v-model="budgetInput" type="number" min="0" step="0.01" class="w-36 bg-background/80" placeholder="总预算（元）" />
+          <Button size="sm" :disabled="budgetSaving" @click="saveBudget"><Loader2 v-if="budgetSaving" class="h-3.5 w-3.5 animate-spin" /> 保存预算</Button>
+        </div>
       </div>
-      <div v-if="budget" class="space-y-2 text-xs">
-        <p>已用 {{ money(budget.total_spent) }}<span v-if="budget.total_budget != null"> / {{ money(budget.total_budget) }} · 剩余 {{ money(budget.total_remaining) }}</span><span v-else> · 尚未设置总预算</span></p>
-        <div v-for="row in budget.by_category" :key="row.category" class="flex justify-between rounded-md bg-muted/40 px-2.5 py-1.5"><span>{{ categoryLabel(row.category) }}</span><span :class="row.over_budget ? 'text-destructive' : ''">{{ money(row.spent) }} / {{ row.budget == null ? '未设预算' : money(row.budget) }}<span v-if="row.over_budget"> · 已超支</span></span></div>
+      <div v-if="budget" class="rounded-lg bg-muted/35 px-3 py-2 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>已用 <strong class="font-semibold text-foreground">{{ money(budget.total_spent) }}</strong><span v-if="budget.total_budget != null"> / {{ money(budget.total_budget) }}</span></span>
+          <span v-if="budget.total_budget != null" :class="budget.total_remaining != null && budget.total_remaining < 0 ? 'text-destructive' : 'text-primary'">{{ budget.total_remaining != null && budget.total_remaining < 0 ? '超支' : '剩余' }} {{ money(Math.abs(budget.total_remaining ?? 0)) }}</span>
+          <span v-else class="text-muted-foreground">尚未设置总预算</span>
+        </div>
+        <div v-if="budget.total_budget != null" class="mt-2 h-1.5 overflow-hidden rounded-full bg-background">
+          <div class="h-full rounded-full transition-all" :class="budget.total_remaining != null && budget.total_remaining < 0 ? 'bg-destructive' : 'bg-primary'" :style="{ width: usageWidth(budget.total_usage_rate) }" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        <div v-for="row in categoryRows" :key="row.category" class="rounded-xl border border-border/70 bg-background/65 p-3">
+          <div class="flex items-center gap-3">
+            <span class="w-12 shrink-0 text-xs font-medium">{{ row.label }}</span>
+            <div class="relative flex-1">
+              <Input v-model="categoryBudgetInputs[row.value]" type="number" min="0" step="0.01" class="h-9 pr-8 text-right" placeholder="未设置" />
+              <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">元</span>
+            </div>
+          </div>
+          <div class="mt-2 flex items-center justify-between gap-2 text-[11px]">
+            <span class="text-muted-foreground">已用 {{ money(row.spent) }}</span>
+            <span v-if="categoryBudgetInputs[row.value] !== ''" :class="row.over_budget ? 'text-destructive' : 'text-muted-foreground'">{{ row.over_budget ? '已超支' : `剩余 ${money(row.remaining)}` }}</span>
+            <span v-else class="text-muted-foreground">分类不限额</span>
+          </div>
+          <div v-if="categoryBudgetInputs[row.value] !== ''" class="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+            <div class="h-full rounded-full" :class="row.over_budget ? 'bg-destructive' : 'bg-primary/70'" :style="{ width: usageWidth(row.usage_rate) }" />
+          </div>
+        </div>
       </div>
     </Card>
 
     <!-- 多人智能分账面板 -->
-    <Card v-if="splitSummary" class="space-y-3">
+    <Card v-if="splitSummary && !isSolo" class="space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="flex items-center gap-2 text-sm font-semibold"><ArrowRightLeft class="h-4 w-4 text-primary" /> 多人智能分账</h2>
         <div class="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
@@ -457,7 +578,7 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
               <th class="px-3 py-2 font-medium">金额</th>
               <th class="px-3 py-2 font-medium">支付人</th>
               <th class="px-3 py-2 font-medium">时间</th>
-              <th class="px-3 py-2 font-medium">关联 / 分账</th>
+              <th class="px-3 py-2 font-medium">{{ isSolo ? '关联行程' : '关联 / 分账' }}</th>
               <th class="px-3 py-2" />
             </tr>
           </thead>
@@ -473,11 +594,11 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
               <td class="px-3 py-2 text-[11px] text-muted-foreground">
                 <span v-if="dayName(x.day_id)" class="block">{{ dayName(x.day_id) }}</span>
                 <span v-if="itemName(x.plan_item_id)" class="block">{{ itemName(x.plan_item_id) }}</span>
-                <span class="block text-primary">{{ splitModeLabel(x.split_mode) }}</span>
+                <span v-if="!isSolo" class="block text-primary">{{ splitModeLabel(x.split_mode) }}</span>
               </td>
               <td class="px-3 py-2">
                 <div class="flex flex-wrap justify-end gap-1.5">
-                  <Button variant="outline" size="sm" @click="openSplit(x)"><Users class="h-3.5 w-3.5" /> 分账</Button>
+                  <Button v-if="!isSolo" variant="outline" size="sm" @click="openSplit(x)"><Users class="h-3.5 w-3.5" /> 分账</Button>
                   <Button variant="outline" size="sm" @click="openEdit(x)"><Pencil class="h-3.5 w-3.5" /> 编辑</Button>
                   <Button variant="ghost" size="sm" class="text-destructive hover:bg-destructive/10 hover:text-destructive" @click="deleteTarget = x"><Trash2 class="h-3.5 w-3.5" /> 删除</Button>
                 </div>
@@ -499,10 +620,11 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
         <div class="space-y-1"><label class="text-xs font-medium">发生时间</label><Input v-model="form.occurred_at" type="datetime-local" /></div>
         <div class="space-y-1"><label class="text-xs font-medium">所属行程日</label><Select v-model="form.day_id" :options="daySelectOptions" /></div>
         <div class="space-y-1"><label class="text-xs font-medium">关联地点</label><Select v-model="form.plan_item_id" :options="itemSelectOptions" /></div>
-        <div class="space-y-1 sm:col-span-2"><label class="text-xs font-medium">分账方式</label><Select v-model="form.split_mode" :options="splitModeOptions" /></div>
+        <div v-if="!isSolo" class="space-y-1 sm:col-span-2"><label class="text-xs font-medium">分账方式</label><Select v-model="form.split_mode" :options="splitModeOptions" /></div>
         <div class="space-y-1 sm:col-span-2"><label class="text-xs font-medium">备注</label><Input v-model="form.note" placeholder="可选" /></div>
       </div>
-      <p class="mt-2 text-[11px] text-muted-foreground">保存后会按所选方式自动生成分账明细；自定义份额、儿童免账与家庭分组可在列表点「分账」逐笔调整。</p>
+      <p v-if="!isSolo" class="mt-2 text-[11px] text-muted-foreground">保存后会按所选方式自动生成分账明细；自定义份额、儿童免账与家庭分组可在列表点「分账」逐笔调整。</p>
+      <p v-else class="mt-2 text-[11px] text-muted-foreground">单人行程仅记录开销，不会创建多人分账明细。</p>
       <template #footer>
         <Button variant="outline" size="sm" :disabled="saving" @click="dialogOpen = false">取消</Button>
         <Button size="sm" :disabled="saving" @click="save"><Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" /> 保存</Button>
@@ -510,7 +632,7 @@ onMounted(() => { void Promise.all([load(), loadPlanOptions()]) })
     </Dialog>
 
     <!-- 单笔费用分账设置 -->
-    <Dialog v-model="splitOpen" title="设置单笔费用分账" :description="splitTarget ? `${categoryLabel(splitTarget.category)} · ${money(splitTarget.amount)}` : ''" width="max-w-lg">
+    <Dialog v-if="!isSolo" v-model="splitOpen" title="设置单笔费用分账" :description="splitTarget ? `${categoryLabel(splitTarget.category)} · ${money(splitTarget.amount)}` : ''" width="max-w-lg">
       <div class="space-y-3">
         <div class="space-y-1"><label class="text-xs font-medium">分账方式</label><Select v-model="splitForm.split_mode" :options="splitModeOptions" /></div>
         <label class="flex min-h-9 items-center gap-2 rounded-lg border border-border bg-card px-3 text-xs text-foreground">

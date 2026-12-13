@@ -20,7 +20,7 @@ from app.models.transport import Transport
 from app.models.trip import Trip
 
 _TRIP_FIELDS = ("id", "title", "destination", "start_date", "end_date", "status", "cover_url")
-_TRANSPORT_FIELDS = ("id", "mode", "from_name", "to_name", "depart_at", "arrive_at", "carrier", "seat")
+_TRANSPORT_FIELDS = ("id", "mode", "from_name", "to_name", "depart_at", "arrive_at", "seat")
 _BOOKING_FIELDS = ("id", "type", "vendor", "holder", "start_at", "end_at", "status", "note")
 _EXPENSE_FIELDS = ("id", "category", "amount", "currency", "occurred_at", "note")
 _MOMENT_FIELDS = ("id", "content", "mood", "lng", "lat", "taken_at", "media_json")

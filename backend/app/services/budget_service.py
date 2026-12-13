@@ -128,11 +128,13 @@ def set_budget(db: Session, trip_id: str, payload: BudgetUpdateIn) -> dict:
         row = (
             db.query(BudgetCategory)
             .filter(BudgetCategory.trip_id == trip_id, BudgetCategory.category == category)
+            .execution_options(include_deleted=True)
             .first()
         )
         if row is None:
             row = BudgetCategory(trip_id=trip_id, category=category)
             db.add(row)
+        row.deleted_at = None
         row.amount = _q(item.amount)
         if item.note is not None:
             row.note = item.note

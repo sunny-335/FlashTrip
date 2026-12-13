@@ -36,7 +36,18 @@ def test_upgrade_creates_tables_and_downgrade_removes_them(tmp_path, monkeypatch
         tables = set(sa.inspect(engine).get_table_names())
         assert _NEW_TABLES <= tables
         assert "total_budget" in _columns(engine, "trips")
+        assert "destination_lng" in _columns(engine, "trips")
+        assert "destination_lat" in _columns(engine, "trips")
         assert "backend" in _columns(engine, "attachments")
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "0006_budget_people")
+    engine = sa.create_engine(url)
+    try:
+        assert "destination_lng" not in _columns(engine, "trips")
+        assert "destination_lat" not in _columns(engine, "trips")
+        assert "total_budget" in _columns(engine, "trips")
     finally:
         engine.dispose()
 

@@ -12,6 +12,8 @@ export interface Trip {
   owner_id: string
   title: string
   destination: string | null
+  destination_lng: number | null
+  destination_lat: number | null
   start_date: string | null
   end_date: string | null
   cover_url: string | null
@@ -19,6 +21,7 @@ export interface Trip {
   timezone: string
   currency: string
   visibility: string
+  traveler_count?: number
   created_at: string | null
   updated_at: string | null
 }
@@ -26,6 +29,8 @@ export interface Trip {
 export interface TripCreate {
   title: string
   destination?: string | null
+  destination_lng?: number | null
+  destination_lat?: number | null
   start_date?: string | null
   end_date?: string | null
   cover_url?: string | null

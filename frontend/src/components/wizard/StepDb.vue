@@ -2,8 +2,8 @@
 /**
  * 第 1 步：数据库与缓存。
  * - SQLite：不展示连接串，由后端固定为数据目录下的单文件；
- * - PostgreSQL：只填地址、端口、用户名、密码与库名，连接串由后端拼装，
- *   测试连接时若库不存在会自动创建 flashtrip 库；
+ * - PostgreSQL / MySQL：只填地址、端口、用户名、密码与库名，连接串由后端拼装，
+ *   测试连接时若库不存在会自动创建 flashtrip 库（MySQL 使用 utf8mb4）；
  * - Redis：同页配置地址、端口、密码与库序号，可留空不启用。
  */
 import { computed, onMounted, ref, watch } from 'vue'
@@ -38,20 +38,27 @@ function useSuggestedHost(target: 'db' | 'redis') {
 }
 const testing = ref(false)
 const redisTesting = ref(false)
-const kind = ref<'sqlite' | 'postgresql'>('sqlite')
+const kind = ref<'sqlite' | 'postgresql' | 'mysql'>(
+  props.form.database_dialect === 'postgresql' || props.form.database_dialect === 'mysql'
+    ? props.form.database_dialect
+    : 'sqlite',
+)
 
 const kinds = [
   { value: 'sqlite', label: 'SQLite（默认，单文件）' },
   { value: 'postgresql', label: 'PostgreSQL（外部地址）' },
+  { value: 'mysql', label: 'MySQL（外部地址）' },
 ]
 
-/** PostgreSQL 必填项是否齐全（地址 / 用户名）。 */
-const pgReady = computed(() =>
+/** 外部数据库必填项是否齐全（地址 / 用户名）。 */
+const remoteReady = computed(() =>
   props.form.db_host.trim().length > 0 && props.form.db_username.trim().length > 0,
 )
 
 watch(kind, (v) => {
-  props.form.database_dialect = v === 'sqlite' ? 'sqlite' : 'postgresql'
+  if (v === 'mysql' && props.form.db_port === 5432) props.form.db_port = 3306
+  if (v === 'postgresql' && props.form.db_port === 3306) props.form.db_port = 5432
+  props.form.database_dialect = v
   // 任一字段变化都必须重新测试，避免拿旧结果静默放行
   props.probe.db.ok = false
   props.probe.db.tested = false
@@ -131,7 +138,7 @@ onMounted(() => {
   <div class="space-y-5">
     <div class="flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground">
       <Database class="mt-0.5 h-4 w-4 shrink-0" />
-      <span>配置写入配置文件与数据库双份，镜像不捆绑数据库。PostgreSQL 只需填写地址与账号密码，测试连接时若目标库不存在会自动创建。</span>
+      <span>配置写入配置文件与数据库双份，镜像不捆绑数据库。PostgreSQL / MySQL 只需填写地址与账号密码，测试连接时若目标库不存在会自动创建。</span>
     </div>
 
     <div class="space-y-1.5">
@@ -145,7 +152,7 @@ onMounted(() => {
       <span class="mt-1 block font-mono text-[11px] text-foreground">/data/flashtrip.db</span>
     </div>
 
-    <!-- PostgreSQL：结构化字段 -->
+    <!-- PostgreSQL / MySQL：结构化字段 -->
     <div v-else class="space-y-3">
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="space-y-1.5">
@@ -153,13 +160,13 @@ onMounted(() => {
           <Input v-model="form.db_host" placeholder="例如 db.example.com 或 192.168.1.10" />
           <div v-if="env?.in_container && isLoopback(form.db_host)" class="flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
             <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span class="flex-1">容器内 <span class="font-mono">127.0.0.1</span> 指向容器自身，连不到宿主机上的 PostgreSQL。</span>
+            <span class="flex-1">容器内 <span class="font-mono">127.0.0.1</span> 指向容器自身，连不到宿主机上的数据库服务。</span>
             <button type="button" class="shrink-0 rounded bg-amber-600 px-1.5 py-0.5 font-medium text-white hover:bg-amber-700" @click="useSuggestedHost('db')">改用 {{ suggestedHost }}</button>
           </div>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">端口</label>
-          <Input v-model.number="form.db_port" type="number" placeholder="5432" />
+          <Input v-model.number="form.db_port" type="number" :placeholder="kind === 'mysql' ? '3306' : '5432'" />
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">用户名 <span class="text-destructive">*</span></label>
@@ -178,7 +185,7 @@ onMounted(() => {
     </div>
 
     <div class="flex items-center gap-2">
-      <Button variant="outline" size="sm" :disabled="testing || (kind === 'postgresql' && !pgReady)" @click="test">
+      <Button variant="outline" size="sm" :disabled="testing || (kind !== 'sqlite' && !remoteReady)" @click="test">
         {{ testing ? '测试中…' : '测试连接' }}
       </Button>
       <span v-if="probe.db.ok" class="inline-flex items-center gap-1 text-xs text-primary">

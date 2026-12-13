@@ -49,8 +49,8 @@ _CATEGORY_LABELS = {
 }
 _BOOKING_TYPE_LABELS = {"flight": "机票", "hotel": "酒店", "train": "火车", "ticket": "门票", "other": "其他"}
 _MODE_LABELS = {
-    "flight": "飞机", "train": "火车", "car": "自驾", "bus": "大巴",
-    "ferry": "轮渡", "walk": "步行", "other": "其他",
+    "flight": "飞机", "train": "火车", "high_speed_rail": "高铁 / 动车", "rail": "普通火车",
+    "car": "自驾", "bus": "大巴", "ferry": "轮渡", "walk": "步行", "other": "其他",
 }
 
 
@@ -584,8 +584,6 @@ def _draw_daily(book: _Book, days: list[dict], places: list[dict],
                 depart, arrive = _fmt_hm(t.get("depart_at")), _fmt_hm(t.get("arrive_at"))
                 if depart or arrive:
                     line += f" · {depart or '--:--'} – {arrive or '--:--'}"
-                if t.get("carrier"):
-                    line += f" · {str(t['carrier']).strip()}"
                 book.flow(line, size=9.5, indent=12)
         if day_expenses:
             _draw_day_total(book, day_expenses)
@@ -682,19 +680,17 @@ def _draw_lists(book: _Book, bookings: list[dict], transports: list[dict]) -> No
         book.flow("（暂无交通记录）", size=9.5, color=_MUTED)
     else:
         columns = [("方式", 50, "center"), ("行程", 200, "left"),
-                   ("时间", 152, "left"), ("承运 / 班次", 97, "left")]
+                   ("时间", 152, "left"), ("车次 / 座位", 97, "left")]
         rows = []
         for t in _sorted_by_time(transports, "depart_at"):
             depart, arrive = _fmt_dhm(t.get("depart_at")), _fmt_dhm(t.get("arrive_at"))
             when = " → ".join(v for v in (depart, arrive) if v) or "—"
-            carrier = " · ".join(
-                v for v in (str(t.get("carrier") or "").strip(), str(t.get("seat") or "").strip()) if v
-            )
+            details = str(t.get("seat") or "").strip()
             rows.append([
                 _label(_MODE_LABELS, t.get("mode")),
                 f"{t.get('from_name') or '—'} → {t.get('to_name') or '—'}",
                 when,
-                carrier or "—",
+                details or "—",
             ])
         _table(book, columns, rows)
 

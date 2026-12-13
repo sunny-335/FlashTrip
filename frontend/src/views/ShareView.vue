@@ -27,7 +27,6 @@ interface Transport {
   to_name: string | null
   depart_at: string | null
   arrive_at: string | null
-  carrier: string | null
   seat: string | null
 }
 interface Booking {
@@ -83,7 +82,8 @@ const statusLabel: Record<string, string> = {
   planned: '计划中', ongoing: '进行中', completed: '已完成', archived: '已归档',
 }
 const modeLabel: Record<string, string> = {
-  flight: '飞机', train: '火车', car: '自驾', bus: '大巴', ferry: '轮渡', walk: '步行', other: '其他',
+  flight: '飞机', train: '火车', high_speed_rail: '高铁 / 动车', rail: '普通火车',
+  car: '自驾', bus: '大巴', ferry: '轮渡', walk: '步行', other: '其他',
 }
 const bookingTypeLabel: Record<string, string> = {
   flight: '机票', hotel: '酒店', train: '火车', ticket: '门票', other: '其他',
@@ -220,7 +220,7 @@ onMounted(async () => {
               </div>
               <p class="mt-2 text-[11px] leading-relaxed text-muted-foreground">
                 {{ formatMoment(t.depart_at) || '未填出发时间' }}<span v-if="t.arrive_at"> → {{ formatMoment(t.arrive_at) }}</span>
-                <span v-if="t.carrier"> · {{ t.carrier }}</span><span v-if="t.seat"> · {{ t.seat }}</span>
+                <span v-if="t.seat"> · {{ t.seat }}</span>
               </p>
             </div>
           </div>

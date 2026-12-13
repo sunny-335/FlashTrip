@@ -28,6 +28,18 @@ from app.core.response import envelope, register_exception_handlers
 
 log = get_logger(__name__)
 
+_ASSET_CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
+_INDEX_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+
+
+class _HashedStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):  # noqa: ANN001
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers.update(_ASSET_CACHE_HEADERS)
+        return response
+
+
 _PUBLIC_API_PREFIXES = (
     "/api/v1/wizard",
     "/api/v1/health",
@@ -94,7 +106,7 @@ def create_app() -> FastAPI:
     static = static_dir()
     assets = static / "assets"
     if assets.is_dir():
-        app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+        app.mount("/assets", _HashedStaticFiles(directory=str(assets)), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa_fallback(full_path: str, request: Request):  # noqa: ANN001
@@ -116,8 +128,9 @@ def create_app() -> FastAPI:
             )
         target = static / full_path
         if full_path and target.is_file() and static.resolve() in target.resolve().parents:
-            return FileResponse(target)
-        return FileResponse(index)
+            headers = _INDEX_CACHE_HEADERS if target.resolve() == index.resolve() else None
+            return FileResponse(target, headers=headers)
+        return FileResponse(index, headers=_INDEX_CACHE_HEADERS)
 
     return app
 

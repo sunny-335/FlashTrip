@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import text
+from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
 
 from app.api.v1.deps import get_db, require_permission, require_user
@@ -111,6 +111,11 @@ def update_trip(
     # 天数联动参数不落库：duration_days 参与日期推算，confirm_shrink 仅控制缩短是否执行
     duration_input = changes.pop("duration_days", None)
     changes.pop("confirm_shrink", None)
+    # 目的地文本变化而未被可靠 POI 坐标替换时，旧坐标立即失效。
+    # 兼容仍只提交 destination 的旧客户端，避免文本与坐标错配。
+    if "destination" in changes and changes["destination"] != trip.destination:
+        changes.setdefault("destination_lng", None)
+        changes.setdefault("destination_lat", None)
     date_keys = ("start_date", "end_date")
 
     # 用「合并后的最终值」校验，保证局部更新也满足人数/儿童数约束
@@ -211,17 +216,33 @@ def trip_overview(
         ).scalar()
         or 0
     )
-    items = db.query(PlanItem).filter(PlanItem.trip_id == trip_id).all()
-    planned = sum(1 for item in items if item.day_id is not None)
-    geo = sum(1 for item in items if item.lng is not None and item.lat is not None)
+    item_count, planned, geo = (
+        db.query(
+            func.count(PlanItem.id),
+            func.coalesce(func.sum(case((PlanItem.day_id.is_not(None), 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (PlanItem.lng.is_not(None) & PlanItem.lat.is_not(None), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        )
+        .filter(PlanItem.trip_id == trip_id)
+        .one()
+    )
+    item_count = int(item_count)
+    planned = int(planned)
     return ok(
         {
             "trip": _trip_out(trip),
             "days_count": int(days_count),
-            "item_count": len(items),
+            "item_count": item_count,
             "planned_count": planned,
-            "unplanned_count": len(items) - planned,
-            "geocoded_count": geo,
+            "unplanned_count": item_count - planned,
+            "geocoded_count": int(geo),
         },
         request_id=getattr(request.state, "request_id", ""),
     )

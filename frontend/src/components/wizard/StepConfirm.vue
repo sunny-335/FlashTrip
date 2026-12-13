@@ -24,7 +24,7 @@ const mapLabel = computed(() => MAP_PRESETS.find((p) => p.id === map.value?.id)?
         <span class="text-xs font-medium">数据库</span>
         <button class="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary" @click="emit('edit', 0)"><Pencil class="h-3 w-3" />修改</button>
       </div>
-      <template v-if="form.database_dialect === 'postgresql'">
+      <template v-if="form.database_dialect === 'postgresql' || form.database_dialect === 'mysql'">
         <p class="break-all text-xs text-foreground">
           {{ form.db_username }}@{{ form.db_host }}:{{ form.db_port }} / {{ form.db_name }}
         </p>

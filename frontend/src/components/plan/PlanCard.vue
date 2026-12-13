@@ -10,6 +10,7 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import MoveButtons from './MoveButtons.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 import { usePlanContext } from '@/composables/usePlanDnd'
 import { usePlanStore, type PlanItem } from '@/stores/plan'
 import { clockOfIso, formatDuration } from '@/lib/time'
@@ -22,6 +23,9 @@ const confirmOpen = ref(false)
 const editing = ref(false)
 const editTitle = ref('')
 const editAddress = ref('')
+const editLng = ref<number | null>(null)
+const editLat = ref<number | null>(null)
+const editCoordSystem = ref('WGS84')
 const editNote = ref('')
 const editError = ref('')
 const saving = ref(false)
@@ -62,9 +66,25 @@ function onCardClick() {
 function startEdit() {
   editTitle.value = props.item.title
   editAddress.value = props.item.address ?? ''
+  editLng.value = props.item.lng ?? null
+  editLat.value = props.item.lat ?? null
+  editCoordSystem.value = props.item.coord_system || 'WGS84'
   editNote.value = props.item.note ?? ''
   editError.value = ''
   editing.value = true
+}
+
+function selectLocation(location: LocationSelection) {
+  editTitle.value = location.name
+  editAddress.value = location.address || location.name
+  editLng.value = location.lng
+  editLat.value = location.lat
+  editCoordSystem.value = 'WGS84'
+}
+
+function clearCoordinates() {
+  editLng.value = null
+  editLat.value = null
 }
 
 async function saveEdit() {
@@ -78,6 +98,9 @@ async function saveEdit() {
     await dnd.updateItem(props.item.id, {
       title: editTitle.value.trim(),
       address: editAddress.value.trim() || null,
+      lng: editLng.value,
+      lat: editLat.value,
+      coord_system: editCoordSystem.value,
       note: editNote.value.trim() || null,
     })
     editing.value = false
@@ -149,7 +172,12 @@ async function saveEdit() {
     <!-- 内联快速编辑：提交后真实 PUT 落库；完整字段请点卡片打开修改弹窗 -->
     <div v-if="editing" class="mt-2 space-y-1.5 border-t border-border pt-2" @click.stop>
       <Input v-model="editTitle" class="h-8 text-xs" placeholder="标题" />
-      <Input v-model="editAddress" class="h-8 text-xs" placeholder="地址（可选）" />
+      <LocationAutocomplete
+        v-model="editAddress"
+        placeholder="搜索地点或地址（可选）"
+        @select="selectLocation"
+        @clear="clearCoordinates"
+      />
       <Input v-model="editNote" class="h-8 text-xs" placeholder="备注（可选）" />
       <p v-if="editError" class="text-[11px] text-destructive">{{ editError }}</p>
       <div class="flex justify-end gap-1.5">

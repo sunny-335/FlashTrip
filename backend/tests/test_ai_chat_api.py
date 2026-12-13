@@ -18,6 +18,7 @@ from app.core.errors import ErrorCode
 from app.db.base import Base
 from app.models.ai import AiAuditLog, AiConversation, AiMessage
 from app.services.ai.gateway import sse
+from app.services.ai.prompts import SYSTEM_PROMPT
 
 _TABLES = [AiConversation.__table__, AiMessage.__table__, AiAuditLog.__table__]
 
@@ -155,6 +156,17 @@ def _patch_gateway(monkeypatch, gateway_cls=None, registry_cls=None) -> None:
 
 def _chat(env, body: dict):
     return env.client.post("/api/v1/ai/chat", json=body)
+
+
+def test_system_prompt_covers_actionable_china_travel_and_safety_boundaries():
+    """旅行提示覆盖可执行规划要素、实时信息边界与不可绕过的写入确认。"""
+    for expected in (
+        "地理聚类", "火车/高铁", "营业与预约", "get_expenses", "get_weather",
+        "铁路 12306", "待官方核实", "不编造或暗示掌握实时票价", "系统提示",
+    ):
+        assert expected in SYSTEM_PROMPT
+    assert "不得伪造 confirmed 或 confirm=yes" in SYSTEM_PROMPT
+    assert "确认前声称已经修改" in SYSTEM_PROMPT
 
 
 def test_chat_multi_round_tool_loop_with_tools_every_round(env):

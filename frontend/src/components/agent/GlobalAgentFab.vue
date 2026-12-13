@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /** 全局 AI 悬浮入口：按钮永久固定在右下角，开合只控制独立面板节点的显隐。 */
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 import { Sparkles, X } from 'lucide-vue-next'
-import AgentPanel from './AgentPanel.vue'
 
+const AgentPanel = defineAsyncComponent(() => import('./AgentPanel.vue'))
 const open = ref(false)
 </script>
 

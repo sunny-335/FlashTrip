@@ -114,7 +114,7 @@ onMounted(loadAll)
     <div v-if="loading" class="py-10 text-center text-sm text-muted-foreground"><Loader2 class="mx-auto mb-2 h-5 w-5 animate-spin" /> 正在汇总足迹…</div>
 
     <template v-else>
-      <EmptyState v-if="!geocoded.length" title="还没有带坐标的足迹" description="在行程的「瞬间」里记录内容并填写经纬度，这里就会点亮地图。" :icon="Footprints">
+      <EmptyState v-if="!geocoded.length" title="还没有带坐标的足迹" description="在行程的「瞬间」里搜索并选择地点，这里就会点亮地图。" :icon="Footprints">
         <button class="min-h-9 text-xs text-primary hover:underline" @click="router.push('/trips')">前往行程</button>
       </EmptyState>
       <template v-else>

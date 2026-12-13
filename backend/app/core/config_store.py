@@ -11,11 +11,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from app.core.config import config_path, data_dir, installed_marker_path, load_config, resolve_database_url
 from app.core.logging import get_logger
+from app.db.session import get_engine
 
 log = get_logger(__name__)
 _FULL_KEY = "__full_config__"
@@ -26,9 +27,9 @@ def _db_engine() -> Engine | None:
     if not url:
         return None
     try:
-        return create_engine(url, connect_args={"timeout": 3} if url.startswith("sqlite") else {}, pool_pre_ping=True)
+        return get_engine()
     except Exception as exc:  # noqa: BLE001
-        log.warning("config_store.db_engine_failed", error=str(exc))
+        log.warning("config_store.db_engine_failed", error=type(exc).__name__)
         return None
 
 
@@ -51,6 +52,12 @@ def _mirror_to_db(cfg: dict[str, Any]) -> None:
                     "ON CONFLICT(key) DO UPDATE SET value_plain=excluded.value_plain, "
                     "updated_at=CURRENT_TIMESTAMP"
                 ), {"k": _FULL_KEY, "v": payload})
+            elif engine.dialect.name == "mysql":
+                conn.execute(text(
+                    "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
+                    "ON DUPLICATE KEY UPDATE value_plain=VALUES(value_plain), "
+                    "updated_at=CURRENT_TIMESTAMP"
+                ), {"k": _FULL_KEY, "v": payload})
             else:
                 conn.execute(text(
                     "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
@@ -58,9 +65,7 @@ def _mirror_to_db(cfg: dict[str, Any]) -> None:
                     "updated_at=CURRENT_TIMESTAMP"
                 ), {"k": _FULL_KEY, "v": payload})
     except Exception as exc:  # noqa: BLE001  DB 不可用不能影响 installed 判定
-        log.warning("config_store.mirror_failed", error=str(exc))
-    finally:
-        engine.dispose()
+        log.warning("config_store.mirror_failed", error=type(exc).__name__)
 
 
 def _restore_from_db() -> dict[str, Any] | None:
@@ -75,9 +80,7 @@ def _restore_from_db() -> dict[str, Any] | None:
         if row and row[0]:
             return json.loads(row[0])
     except Exception as exc:  # noqa: BLE001  表不存在/库不可用均视为无镜像
-        log.warning("config_store.restore_failed", error=str(exc))
-    finally:
-        engine.dispose()
+        log.warning("config_store.restore_failed", error=type(exc).__name__)
     return None
 
 

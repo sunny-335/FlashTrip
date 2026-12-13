@@ -16,6 +16,7 @@ import Select from '@/components/ui/Select.vue'
 import Dialog from '@/components/ui/Dialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import TimeField from './TimeField.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 import { POOL_KEY, usePlanContext } from '@/composables/usePlanDnd'
 import { usePlanStore, type PlanItem, type PlanItemPatch, type PlanType } from '@/stores/plan'
 
@@ -32,13 +33,6 @@ const TYPE_OPTIONS = [
   { value: 'activity', label: '活动' },
   { value: 'note', label: '备注' },
 ]
-const COORD_OPTIONS = [
-  { value: 'WGS84', label: 'WGS84（全球定位）' },
-  { value: 'GCJ-02', label: 'GCJ-02（高德 / 腾讯）' },
-  { value: 'BD-09', label: 'BD-09（百度）' },
-  { value: 'CGCS2000', label: 'CGCS2000（天地图）' },
-]
-
 const form = reactive({
   title: '',
   subtitle: '',
@@ -46,8 +40,8 @@ const form = reactive({
   day_id: '' as string,
   address: '',
   category: '',
-  lng: '' as string,
-  lat: '' as string,
+  lng: null as number | null,
+  lat: null as number | null,
   coord_system: 'WGS84',
   note: '',
   startTime: null as string | null,
@@ -79,15 +73,6 @@ const categoryOptions = computed(() => {
   return [{ value: '', label: '未分类' }, ...list]
 })
 
-/** 坐标体系：选中值不在预设里时补一个同名选项，避免下拉空白。 */
-const coordOptions = computed(() => {
-  const list = [...COORD_OPTIONS]
-  if (form.coord_system && !list.some((o) => o.value === form.coord_system)) {
-    list.push({ value: form.coord_system, label: form.coord_system })
-  }
-  return list
-})
-
 /** 时间 ISO 用所属行程日的 date 拼接；待规划时用空日期，后端 normalize_times 兜底。 */
 const dayDate = computed(() => {
   if (!form.day_id) return null
@@ -112,8 +97,8 @@ function fill(item: PlanItem): void {
   form.day_id = item.day_id ?? ''
   form.address = item.address ?? ''
   form.category = item.category ?? ''
-  form.lng = item.lng == null ? '' : String(item.lng)
-  form.lat = item.lat == null ? '' : String(item.lat)
+  form.lng = item.lng ?? null
+  form.lat = item.lat ?? null
   form.coord_system = item.coord_system || 'WGS84'
   form.note = item.note ?? ''
   form.startTime = item.start_time ?? null
@@ -127,11 +112,18 @@ watch([open, () => props.item?.id], () => {
   if (open.value && props.item) fill(props.item)
 }, { immediate: true })
 
-function toNumber(v: string): number | null {
-  const t = v.trim()
-  if (!t) return null
-  const n = Number(t)
-  return Number.isFinite(n) ? n : null
+function selectLocation(location: LocationSelection) {
+  form.title = location.name
+  form.address = location.address || location.name
+  form.lng = location.lng
+  form.lat = location.lat
+  form.coord_system = 'WGS84'
+  if (location.category) form.category = location.category
+}
+
+function clearCoordinates() {
+  form.lng = null
+  form.lat = null
 }
 
 function buildPatch(): PlanItemPatch {
@@ -142,8 +134,8 @@ function buildPatch(): PlanItemPatch {
     day_id: form.day_id || null,
     address: form.address.trim() || null,
     category: form.category || null,
-    lng: toNumber(form.lng),
-    lat: toNumber(form.lat),
+    lng: form.lng,
+    lat: form.lat,
     coord_system: form.coord_system,
     note: form.note.trim() || null,
     start_time: form.startTime,
@@ -200,7 +192,7 @@ async function doDelete(): Promise<void> {
 </script>
 
 <template>
-  <Dialog v-model="open" title="修改行程条目" description="可调整归属、分类、时间与坐标；改开始或时长会自动算结束" width="max-w-lg">
+  <Dialog v-model="open" title="修改行程条目" description="可调整归属、分类、时间与地点；选择搜索结果会自动记录坐标" width="max-w-lg">
     <form v-if="item" class="space-y-3" @submit.prevent="save">
       <div class="grid grid-cols-2 gap-3">
         <div class="space-y-1.5">
@@ -225,19 +217,21 @@ async function doDelete(): Promise<void> {
       </div>
 
       <div class="space-y-1.5">
-        <label class="text-xs font-medium">地址</label>
-        <Input v-model="form.address" placeholder="可选" />
+        <label class="text-xs font-medium">地点 / 地址</label>
+        <LocationAutocomplete
+          v-model="form.address"
+          placeholder="搜索地点名称或详细地址"
+          @select="selectLocation"
+          @clear="clearCoordinates"
+        />
+        <p class="text-[10px] text-muted-foreground">
+          {{ form.lng !== null && form.lat !== null ? '已记录所选地点的 WGS84 坐标' : '仅选择搜索结果会记录坐标，手动输入不会生成坐标' }}
+        </p>
       </div>
 
-      <div class="grid grid-cols-2 gap-3">
-        <div class="space-y-1.5">
-          <label class="text-xs font-medium">分类</label>
-          <Select v-model="form.category" :options="categoryOptions" />
-        </div>
-        <div class="space-y-1.5">
-          <label class="text-xs font-medium">坐标体系</label>
-          <Select v-model="form.coord_system" :options="coordOptions" />
-        </div>
+      <div class="space-y-1.5">
+        <label class="text-xs font-medium">分类</label>
+        <Select v-model="form.category" :options="categoryOptions" />
       </div>
 
       <div class="space-y-1.5">
@@ -249,17 +243,6 @@ async function doDelete(): Promise<void> {
           v-model:durationMin="form.durationMin"
           :date="dayDate"
         />
-      </div>
-
-      <div class="grid grid-cols-2 gap-3">
-        <div class="space-y-1.5">
-          <label class="text-xs font-medium">经度</label>
-          <Input v-model="form.lng" type="number" step="any" placeholder="可选" />
-        </div>
-        <div class="space-y-1.5">
-          <label class="text-xs font-medium">纬度</label>
-          <Input v-model="form.lat" type="number" step="any" placeholder="可选" />
-        </div>
       </div>
 
       <div class="space-y-1.5">

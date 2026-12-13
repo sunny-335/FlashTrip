@@ -21,6 +21,11 @@ def _build_engine(url: str) -> Engine:
     kwargs: dict = {"pool_pre_ping": True, "future": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 5}
+    elif url.startswith("mysql"):
+        # 避免 MySQL wait_timeout 后连接失效，并限制建连及连接池获取的等待时间。
+        kwargs["pool_recycle"] = 3600
+        kwargs["pool_timeout"] = 30
+        kwargs["connect_args"] = {"connect_timeout": 5}
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):

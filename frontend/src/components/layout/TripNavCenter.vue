@@ -3,7 +3,7 @@
  *  弹窗仅 import ui/Dialog，不新建跨组组件；保存走 PUT /trips/{id}，
  *  设为当前走 PUT /trips/{id}/current。
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Settings2, Check, Loader2, Trash2 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -12,8 +12,10 @@ import Input from '@/components/ui/Input.vue'
 import Select from '@/components/ui/Select.vue'
 import Button from '@/components/ui/Button.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import ShareDialog from '@/components/collab/ShareDialog.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 import { useToastStore } from '@/stores/toast'
+
+const ShareDialog = defineAsyncComponent(() => import('@/components/collab/ShareDialog.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -42,6 +44,8 @@ const statusOptions = [
 interface TripForm {
   title: string
   destination: string
+  destination_lng: number | null
+  destination_lat: number | null
   start_date: string
   end_date: string
   status: string
@@ -77,7 +81,7 @@ const durationDays = computed(() => {
 })
 
 const form = reactive<TripForm>({
-  title: '', destination: '', start_date: '', end_date: '', status: 'planned',
+  title: '', destination: '', destination_lng: null, destination_lat: null, start_date: '', end_date: '', status: 'planned',
   traveler_count: 1, has_children: false, children_count: 0, family_mode: false, family_name: '',
 })
 watch(() => [form.start_date, form.end_date], () => { durationChange.value = null })
@@ -92,6 +96,8 @@ async function openDialog() {
     const t = await api.get<Partial<TripForm>>(`/trips/${tripId.value}`)
     form.title = t.title ?? ''
     form.destination = t.destination ?? ''
+    form.destination_lng = t.destination_lng ?? null
+    form.destination_lat = t.destination_lat ?? null
     form.start_date = t.start_date ?? ''
     form.end_date = t.end_date ?? ''
     originalDates.value = { start_date: form.start_date, end_date: form.end_date }
@@ -107,6 +113,16 @@ async function openDialog() {
   } finally {
     loading.value = false
   }
+}
+
+function selectDestination(location: LocationSelection) {
+  form.destination_lng = location.lng
+  form.destination_lat = location.lat
+}
+
+function clearDestinationCoordinates() {
+  form.destination_lng = null
+  form.destination_lat = null
 }
 
 /** 人数校验：总数 ≥1；包含儿童时儿童数 ≥1 且严格小于总数。 */
@@ -135,6 +151,8 @@ async function save() {
     const payload = {
       title: form.title.trim(),
       destination: form.destination.trim() || null,
+      destination_lng: form.destination_lng,
+      destination_lat: form.destination_lat,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
       status: form.status,
@@ -195,6 +213,7 @@ async function confirmShrink() {
   try {
     const result = await api.put<Partial<TripForm> & { duration_change?: DurationChange }>(`/trips/${tripId.value}`, {
       title: form.title.trim(), destination: form.destination.trim() || null,
+      destination_lng: form.destination_lng, destination_lat: form.destination_lat,
       start_date: form.start_date || null, end_date: form.end_date || null,
       status: form.status, traveler_count: Number(form.traveler_count), has_children: form.has_children,
       children_count: form.has_children ? Number(form.children_count) : 0,
@@ -255,7 +274,7 @@ async function setCurrent() {
   <div class="flex h-full w-full items-center gap-1 px-2 sm:px-4">
     <button
       class="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      @click="router.push('/trips')"
+      @click="router.push('/dashboard')"
     >
       <ArrowLeft class="h-4 w-4" /> <span class="hidden sm:inline">返回</span>
     </button>
@@ -288,7 +307,7 @@ async function setCurrent() {
     </div>
   </div>
 
-  <ShareDialog v-model="shareOpen" :trip-id="tripId" @created="toast.success('分享链接已创建')" />
+  <ShareDialog v-if="shareOpen" v-model="shareOpen" :trip-id="tripId" @created="toast.success('分享链接已创建')" />
   <Dialog v-model="dialogOpen" title="行程设置" description="编辑行程基础信息与出行人群" width="max-w-lg">
     <div v-if="loading" class="py-8 text-center text-sm text-muted-foreground">
       <Loader2 class="mx-auto mb-2 h-5 w-5 animate-spin" /> 正在读取行程信息…
@@ -301,7 +320,13 @@ async function setCurrent() {
         </label>
         <label class="space-y-1">
           <span class="text-xs font-medium">目的地</span>
-          <Input v-model="form.destination" placeholder="例如：京都" />
+          <LocationAutocomplete
+            v-model="form.destination"
+            placeholder="搜索城市、车站或地点"
+            @select="selectDestination"
+            @clear="clearDestinationCoordinates"
+          />
+          <span class="block text-[10px] text-muted-foreground">{{ form.destination_lng !== null && form.destination_lat !== null ? '已记录所选目的地坐标' : '选择搜索结果可自动获取坐标' }}</span>
         </label>
         <label class="space-y-1">
           <span class="text-xs font-medium">开始日期</span>

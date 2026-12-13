@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, Index, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, Float, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.security import new_id
@@ -21,6 +21,9 @@ class Trip(Base, TimestampMixin, SoftDeleteMixin):
     owner_id: Mapped[str] = mapped_column(String(36), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     destination: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 目的地 POI 坐标，统一使用 WGS84；手动文本不生成坐标
+    destination_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    destination_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     cover_url: Mapped[str | None] = mapped_column(Text, nullable=True)

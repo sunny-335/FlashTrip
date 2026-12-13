@@ -139,3 +139,21 @@ def test_delete_category_budget(env):
     missing = env.client.delete("/api/v1/trips/trip-1/budget/categories/food")
     assert missing.status_code == 404
     assert missing.json()["code"] == ErrorCode.NOT_FOUND
+
+
+def test_deleted_category_budget_can_be_recreated(env):
+    env.client.put(
+        "/api/v1/trips/trip-1/budget",
+        json={"categories": [{"category": "food", "amount": 500}]},
+    )
+    env.client.delete("/api/v1/trips/trip-1/budget/categories/food")
+
+    resp = env.client.put(
+        "/api/v1/trips/trip-1/budget",
+        json={"categories": [{"category": "food", "amount": 800}]},
+    )
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()["data"]["categories"]
+    assert len(rows) == 1
+    assert rows[0]["category"] == "food"
+    assert rows[0]["amount"] == 800.0

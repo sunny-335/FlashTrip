@@ -6,14 +6,15 @@
  *  - 顶部一行放类型与归属天，底部固定「添加 / 取消」。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { Loader2, LocateFixed, Search, Star, MapPin, Plus } from 'lucide-vue-next'
-import { ApiError, api } from '@/lib/api'
+import { Loader2, LocateFixed, Star, MapPin, Plus } from 'lucide-vue-next'
+import { ApiError } from '@/lib/api'
 import { keyBetween } from '@/lib/sortKey'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Select from '@/components/ui/Select.vue'
 import Dialog from '@/components/ui/Dialog.vue'
 import TimeField from './TimeField.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 import { POOL_KEY, usePlanContext } from '@/composables/usePlanDnd'
 import { usePlanStore } from '@/stores/plan'
 import type { PlanItemCreate, PlanType } from '@/stores/plan'
@@ -25,17 +26,6 @@ const props = withDefaults(
 const open = defineModel<boolean>({ default: false })
 const { dnd } = usePlanContext()
 const plan = usePlanStore()
-
-/** 对齐后端 poi_adapter 的输出（坐标已归一化为 WGS84）。 */
-interface Poi {
-  id: string
-  name: string
-  address: string
-  lng: number
-  lat: number
-  category: string
-  provider: string
-}
 
 const form = reactive({
   type: 'place' as string,
@@ -56,13 +46,8 @@ const timeKey = ref(0)
 const saving = ref(false)
 const error = ref('')
 
-/** POI 搜索 */
+/** 地点搜索关键词，与实际表单地址独立。 */
 const keyword = ref('')
-const searching = ref(false)
-const searchError = ref('')
-const results = ref<Poi[]>([])
-const searched = ref(false)
-let searchVersion = 0
 
 const typeOptions = [
   { value: 'place', label: '地点' },
@@ -104,16 +89,14 @@ const savedPlaces = computed(() =>
     .slice(0, 30),
 )
 
-const locating = ref(false)
 const locationMessage = ref('')
+const locating = ref(false)
+let locationRequest = 0
 
 watch(open, (v) => {
-  if (!v) {
-    searchVersion += 1
-    searching.value = false
-    return
-  }
-  searchVersion += 1
+  locationRequest += 1
+  locating.value = false
+  if (!v) return
   form.type = props.defaultType
   form.day_id = props.defaultDayId ?? ''
   form.title = ''
@@ -128,9 +111,6 @@ watch(open, (v) => {
   form.endTime = null
   form.durationMin = null
   keyword.value = ''
-  results.value = []
-  searched.value = false
-  searchError.value = ''
   timeKey.value += 1
   error.value = ''
   locationMessage.value = ''
@@ -144,45 +124,52 @@ function endSortKey(): string {
   return keyBetween(last, null)
 }
 
-/** POI 搜索：结果直接可点，回填名称 / 地址 / 坐标 / 分类。 */
-async function searchPoi() {
-  const q = keyword.value.trim()
-  if (!q) return
-  const version = ++searchVersion
-  searching.value = true
-  searchError.value = ''
-  searched.value = true
-  try {
-    const params = new URLSearchParams({ q })
-    const found = await api.get<Poi[]>(`/map/poi/search?${params.toString()}`)
-    if (version === searchVersion) results.value = found
-  } catch (e) {
-    if (version !== searchVersion) return
-    searchError.value = e instanceof ApiError ? e.message : (e as Error).message
-    results.value = []
-  } finally {
-    if (version === searchVersion) searching.value = false
-  }
+/** 只有点选可靠 POI 才回填名称、地址与 WGS84 坐标。 */
+function pickPoi(location: LocationSelection) {
+  form.title = location.name
+  form.address = location.address || location.name
+  form.lng = location.lng
+  form.lat = location.lat
+  form.coord_system = 'WGS84'
+  if (location.category) form.category = location.category
+  locationMessage.value = '已选择地点并记录坐标'
 }
 
-/** 关键词清空时立即收起结果面板，避免出现「删完仍显示结果」的僵硬感。 */
-watch(keyword, (v) => {
-  searchVersion += 1
-  results.value = []
-  searched.value = false
-  searchError.value = ''
-  searching.value = false
-  if (v.trim()) return
-})
+function clearCoordinates() {
+  form.lng = null
+  form.lat = null
+  locationMessage.value = ''
+}
 
-function pickPoi(poi: Poi) {
-  form.title = poi.name
-  form.address = poi.address || ''
-  form.lng = poi.lng
-  form.lat = poi.lat
-  form.coord_system = 'WGS84'
-  if (poi.category) form.category = poi.category
-  locationMessage.value = '已选择该地点'
+function useCurrentLocation() {
+  if (!navigator.geolocation) {
+    locationMessage.value = '此设备不支持定位，请搜索并选择地点'
+    return
+  }
+  if (locating.value) return
+  const version = ++locationRequest
+  locating.value = true
+  locationMessage.value = '正在获取当前位置…'
+  navigator.geolocation.getCurrentPosition((position) => {
+    if (version !== locationRequest) return
+    form.lng = position.coords.longitude
+    form.lat = position.coords.latitude
+    form.coord_system = 'WGS84'
+    form.address = '当前位置'
+    if (!form.title.trim()) form.title = '当前位置'
+    const accuracy = Math.round(position.coords.accuracy)
+    locationMessage.value = `已获取当前位置${Number.isFinite(accuracy) ? `（精度约 ${accuracy} 米）` : ''}`
+    locating.value = false
+  }, (error) => {
+    if (version !== locationRequest) return
+    const messages: Record<number, string> = {
+      1: '定位权限未开启，请在浏览器中允许定位',
+      2: '暂时无法确定当前位置，请改用地点搜索',
+      3: '定位超时，请稍后重试或改用地点搜索',
+    }
+    locationMessage.value = messages[error.code] || '无法获取当前位置，请改用地点搜索'
+    locating.value = false
+  }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 })
 }
 
 /** 复用行程中已保存的地点：只回填地点信息，不改类型与归属天。 */
@@ -194,39 +181,6 @@ function pickSavedPlace(item: PlanItemCreate & { id: string }) {
   form.lat = item.lat ?? null
   form.coord_system = item.coord_system ?? 'WGS84'
   locationMessage.value = '已复用行程中的地点'
-}
-
-async function geocodeAddress() {
-  if (!form.address.trim() || locating.value) return
-  locating.value = true
-  locationMessage.value = ''
-  try {
-    const result = await api.get<{ lng: number; lat: number; coord_system: string }>(`/map/geocode?address=${encodeURIComponent(form.address.trim())}`)
-    form.lng = result.lng
-    form.lat = result.lat
-    form.coord_system = result.coord_system || 'WGS84'
-    locationMessage.value = '已根据地址填入坐标'
-  } catch (e) {
-    locationMessage.value = (e as Error).message || '地址搜索失败'
-  } finally {
-    locating.value = false
-  }
-}
-
-async function useCurrentLocation() {
-  if (!navigator.geolocation) { locationMessage.value = '此设备不支持定位'; return }
-  locating.value = true
-  locationMessage.value = ''
-  navigator.geolocation.getCurrentPosition((position) => {
-    form.lng = position.coords.longitude
-    form.lat = position.coords.latitude
-    form.coord_system = 'WGS84'
-    locationMessage.value = '已使用当前位置'
-    locating.value = false
-  }, (e) => {
-    locationMessage.value = e.message || '无法获取当前位置'
-    locating.value = false
-  }, { enableHighAccuracy: true, timeout: 10000 })
 }
 
 async function submit() {
@@ -280,46 +234,12 @@ async function submit() {
       <div class="min-w-0 space-y-3">
         <div class="space-y-1.5">
           <label class="text-xs font-medium">搜索地点</label>
-          <div class="flex gap-1.5">
-            <Input
-              v-model="keyword"
-              placeholder="输入关键词搜索地点，如：拙政园"
-              @keydown.enter.prevent="searchPoi"
-            />
-            <Button type="button" variant="outline" size="sm" :disabled="searching || !keyword.trim()" @click="searchPoi">
-              <Loader2 v-if="searching" class="h-3.5 w-3.5 animate-spin" />
-              <Search v-else class="h-3.5 w-3.5" /> 搜索
-            </Button>
-          </div>
-        </div>
-
-        <!-- 搜索结果：点选即回填 -->
-        <div
-          v-if="results.length || searchError || (searched && !searching && !results.length)"
-          class="max-h-44 overflow-y-auto rounded-lg border border-border bg-muted/30 p-1.5"
-        >
-          <p v-if="searchError" class="rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive">
-            {{ searchError }}
-          </p>
-          <p v-else-if="searched && !searching && !results.length" class="py-3 text-center text-[11px] text-muted-foreground">
-            没有匹配的地点
-          </p>
-          <button
-            v-for="poi in results"
-            :key="poi.id"
-            type="button"
-            class="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-card"
-            @click="pickPoi(poi)"
-          >
-            <MapPin class="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-xs font-medium text-foreground">{{ poi.name }}</span>
-              <span class="block truncate text-[10px] text-muted-foreground">{{ poi.address || '暂无地址' }}</span>
-            </span>
-            <span class="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-              {{ poi.lng.toFixed(4) }}, {{ poi.lat.toFixed(4) }}
-            </span>
-          </button>
+          <LocationAutocomplete
+            v-model="keyword"
+            placeholder="输入关键词搜索地点，如：拙政园"
+            @select="pickPoi"
+          />
+          <p class="text-[10px] text-muted-foreground">从结果中选择后自动回填标题、地址与坐标</p>
         </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
@@ -340,19 +260,23 @@ async function submit() {
 
         <div class="space-y-1.5">
           <label class="text-xs font-medium">地址</label>
-          <div class="flex gap-1.5">
-            <Input v-model="form.address" placeholder="输入地址后可搜索坐标" />
-            <Button type="button" variant="outline" size="sm" :disabled="locating" title="按地址搜索坐标" @click="geocodeAddress">
-              <Search class="h-3.5 w-3.5" />
-            </Button>
-            <Button type="button" variant="outline" size="sm" :disabled="locating" title="使用当前位置" @click="useCurrentLocation">
-              <LocateFixed class="h-3.5 w-3.5" />
+          <div class="flex items-start gap-1.5">
+            <LocationAutocomplete
+              v-model="form.address"
+              class="min-w-0 flex-1"
+              placeholder="搜索地点名称或详细地址"
+              @select="pickPoi"
+              @clear="clearCoordinates"
+            />
+            <Button type="button" variant="outline" size="sm" class="shrink-0" :disabled="locating" title="自动获取当前地点" @click="useCurrentLocation">
+              <Loader2 v-if="locating" class="h-3.5 w-3.5 animate-spin" />
+              <LocateFixed v-else class="h-3.5 w-3.5" /> 当前地点
             </Button>
           </div>
           <p class="text-[10px] text-muted-foreground">
             {{ locationMessage || (form.lng !== null && form.lat !== null
-              ? `坐标已填入：${form.lng.toFixed(4)}, ${form.lat.toFixed(4)}`
-              : '搜索地址或使用当前位置后自动填入坐标') }}
+              ? '已记录所选地点的 WGS84 坐标'
+              : '仅选择搜索结果会记录坐标，手动输入不会生成坐标') }}
           </p>
         </div>
 

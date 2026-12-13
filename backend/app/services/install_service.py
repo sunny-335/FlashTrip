@@ -235,7 +235,7 @@ class InstallIn(BaseModel):
 
     database_url: str = ""
     database_dialect: str = ""
-    # 结构化数据库字段（PostgreSQL）
+    # 结构化数据库字段（PostgreSQL / MySQL）
     db_host: str = ""
     db_port: int = 0
     db_username: str = ""
@@ -310,7 +310,9 @@ class UnlockIn(BaseModel):
 # ---------------------------------------------------------------- 连接串构造
 
 _PG_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_MYSQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _DEFAULT_PG_PORT = 5432
+_DEFAULT_MYSQL_PORT = 3306
 _DEFAULT_REDIS_PORT = 6379
 
 
@@ -327,14 +329,19 @@ def build_database_url(
 
     - SQLite：忽略其余字段，返回 sqlite:////data/flashtrip.db。
     - PostgreSQL：缺省端口 5432；用户名/密码为空时省略对应片段。
+    - MySQL：缺省端口 3306，使用 PyMySQL；库名需为安全标识符。
     """
-    if dialect != "postgresql":
+    normalized = (dialect or "").strip().lower()
+    is_mysql = normalized in {"mysql", "mysql+pymysql"}
+    if normalized not in {"postgresql", "postgres", "postgresql+psycopg"} and not is_mysql:
         return DEFAULT_SQLITE_URL
     host = (host or "").strip()
     if not host:
         raise AppError(ErrorCode.VALIDATION, "数据库地址不能为空")
-    port_num = int(port or _DEFAULT_PG_PORT)
+    port_num = int(port or (_DEFAULT_MYSQL_PORT if is_mysql else _DEFAULT_PG_PORT))
     db_name = (database or "flashtrip").strip() or "flashtrip"
+    if is_mysql and not _MYSQL_IDENT_RE.fullmatch(db_name):
+        raise AppError(ErrorCode.VALIDATION, f"MySQL 数据库名不合法：{db_name}")
     user = (username or "").strip()
     secret = password or ""
     auth = ""
@@ -343,7 +350,8 @@ def build_database_url(
         if secret:
             auth += f":{quote(secret, safe='')}"
         auth += "@"
-    return f"postgresql://{auth}{host}:{port_num}/{db_name}"
+    scheme = "mysql+pymysql" if is_mysql else "postgresql"
+    return f"{scheme}://{auth}{host}:{port_num}/{db_name}"
 
 
 def build_redis_url(
@@ -400,14 +408,49 @@ def _ensure_pg_database(url: str, db_name: str) -> None:
         engine.dispose()
 
 
+def _ensure_mysql_database(url: str, db_name: str) -> None:
+    """连接 MySQL 维护连接并创建 utf8mb4 目标库；库名只允许安全标识符。"""
+    if not _MYSQL_IDENT_RE.fullmatch(db_name):
+        raise AppError(ErrorCode.VALIDATION, f"MySQL 数据库名不合法：{db_name}")
+    parts = urlsplit(url)
+    maintenance = urlunsplit((parts.scheme, parts.netloc, "", parts.query, parts.fragment))
+    engine = None
+    try:
+        engine = create_engine(
+            maintenance, connect_args={"connect_timeout": 5}, pool_pre_ping=True,
+            isolation_level="AUTOCOMMIT",
+        )
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            exists = conn.execute(
+                text("SELECT 1 FROM information_schema.schemata WHERE schema_name = :n"),
+                {"n": db_name},
+            ).scalar()
+            if not exists:
+                conn.execute(text(
+                    f"CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+                ))
+    except Exception as exc:  # noqa: BLE001  异常消息可能含连接串，只记录类型
+        log.warning("wizard.mysql_ensure_database_failed", error=type(exc).__name__)
+        raise AppError(
+            ErrorCode.DB_CONNECT_FAILED,
+            f"无法创建 MySQL 数据库 {db_name}：请确认连接信息与建库权限（{type(exc).__name__}）",
+        ) from exc
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
 # ---------------------------------------------------------------- 连通性探测
 
 def test_database(payload: DbTestIn) -> dict:
     """SELECT 1 + 取版本，3s 超时；失败 DB_CONNECT_FAILED。
 
-    PostgreSQL 场景下会先确保目标库存在（不存在则自动创建），再连目标库校验。
+    PostgreSQL / MySQL 场景下会先确保目标库存在（不存在则自动创建），再连目标库校验。
     """
     url = (payload.url or "").strip()
+    if url.startswith("mysql://"):
+        url = "mysql+pymysql://" + url.removeprefix("mysql://")
     db_name = (payload.database or "").strip()
     if not url:
         url = build_database_url(
@@ -423,19 +466,25 @@ def test_database(payload: DbTestIn) -> dict:
     effective_host = (payload.host or "").strip() or (urlsplit(url).hostname or "")
     if url.startswith("postgres") and db_name:
         _ensure_pg_database(url, db_name)
+    elif url.startswith("mysql"):
+        db_name = db_name or urlsplit(url).path.lstrip("/")
+        if not db_name:
+            raise AppError(ErrorCode.VALIDATION, "MySQL 连接串必须包含数据库名")
+        _ensure_mysql_database(url, db_name)
     kwargs: dict[str, Any] = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"timeout": 3}
-    elif url.startswith("postgres"):
+    elif url.startswith(("postgres", "mysql")):
         kwargs["connect_args"] = {"connect_timeout": 3}
-    engine = create_engine(url, **kwargs)
+    engine = None
     try:
+        engine = create_engine(url, **kwargs)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
             dialect = conn.dialect.name
             if dialect == "sqlite":
                 version = conn.execute(text("SELECT sqlite_version()")).scalar()
-            elif dialect.startswith("postgres"):
+            elif dialect.startswith(("postgres", "mysql")):
                 version = conn.execute(text("SELECT version()")).scalar()
             else:
                 version = ""
@@ -448,7 +497,8 @@ def test_database(payload: DbTestIn) -> dict:
             msg += "。" + hint
         raise AppError(ErrorCode.DB_CONNECT_FAILED, msg) from exc
     finally:
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
 
 
 def test_redis(payload: RedisTestIn) -> dict:
@@ -618,17 +668,25 @@ def read_config_sanitized() -> dict:
 # ---------------------------------------------------------------- 配置构造 / DB 同步
 
 def _dialect(url: str) -> str:
-    head = url.split(":", 1)[0]
-    return "sqlite" if head == "sqlite" else head
+    head = url.split(":", 1)[0].lower()
+    if head == "sqlite":
+        return "sqlite"
+    if head.startswith("mysql"):
+        return "mysql"
+    if head.startswith("postgres"):
+        return "postgresql"
+    return head
 
 
 def _resolved_database_url(payload: InstallIn) -> tuple[str, str]:
-    """返回 (连接串, 方言)。
-
-    优先使用结构化字段拼装；仅当结构化字段为空时回退到提交的连接串。
-    """
-    dialect = (payload.database_dialect or "").strip()
-    structured = bool(payload.db_host.strip()) or dialect == "postgresql"
+    """返回 (连接串, 方言)；结构化字段优先，也支持直接提交完整 URL。"""
+    dialect = (payload.database_dialect or "").strip().lower()
+    if dialect.startswith("mysql"):
+        dialect = "mysql"
+    elif dialect.startswith("postgres"):
+        dialect = "postgresql"
+    raw_url = (payload.database_url or "").strip()
+    structured = bool(payload.db_host.strip()) or (dialect in {"postgresql", "mysql"} and not raw_url)
     if structured:
         if not dialect:
             dialect = "postgresql"
@@ -641,10 +699,11 @@ def _resolved_database_url(payload: InstallIn) -> tuple[str, str]:
             database=payload.db_name,
         )
         return url, dialect
-    url = (payload.database_url or "").strip()
-    if not url:
-        return DEFAULT_SQLITE_URL, "sqlite"
-    return url, (dialect or _dialect(url))
+    if raw_url:
+        if raw_url.startswith("mysql://"):
+            raw_url = "mysql+pymysql://" + raw_url.removeprefix("mysql://")
+        return raw_url, (dialect or _dialect(raw_url))
+    return DEFAULT_SQLITE_URL, "sqlite"
 
 
 def _resolved_redis_url(payload: InstallIn) -> str:
@@ -865,7 +924,7 @@ def _validate_install(payload: InstallIn) -> None:
     db_url, db_dialect = _resolved_database_url(payload)
     if not db_url.strip():
         raise AppError(ErrorCode.VALIDATION, "数据库连接信息不完整")
-    if db_dialect == "postgresql":
+    if db_dialect in {"postgresql", "mysql"} and (payload.db_host.strip() or not payload.database_url.strip()):
         if not payload.db_host.strip():
             raise AppError(ErrorCode.VALIDATION, "数据库地址不能为空")
         if not payload.db_username.strip():
@@ -912,11 +971,11 @@ def _validate_install(payload: InstallIn) -> None:
             ErrorCode.VALIDATION,
             f"地图供应商 {payload.map_default_provider_id} 需要配置 token/key；连通性探测可以跳过，但安装必须配置密钥",
         )
-    # 探测真实连通性；PostgreSQL 目标库不存在时在此自动创建
+    # 探测真实连通性；PostgreSQL / MySQL 目标库不存在时在此自动创建
     test_database(DbTestIn(
         url=db_url,
         dialect=db_dialect,
-        database=payload.db_name if db_dialect == "postgresql" else "",
+        database=payload.db_name if db_dialect in {"postgresql", "mysql"} and payload.db_host.strip() else "",
     ))
 
 

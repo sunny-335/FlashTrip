@@ -10,12 +10,15 @@ import Dialog from '@/components/ui/Dialog.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Select from '@/components/ui/Select.vue'
+import LocationAutocomplete, { type LocationSelection } from '@/components/common/LocationAutocomplete.vue'
 
 /** 行程返回体（含人数 / 家庭字段），字段对齐后端 TripOut。 */
 export interface TripRecord {
   id: string
   title: string
   destination: string | null
+  destination_lng: number | null
+  destination_lat: number | null
   start_date: string | null
   end_date: string | null
   cover_url: string | null
@@ -40,6 +43,8 @@ const statusOptions = [
 interface FormState {
   title: string
   destination: string
+  destination_lng: number | null
+  destination_lat: number | null
   start_date: string
   end_date: string
   status: string
@@ -52,7 +57,8 @@ interface FormState {
 
 function emptyForm(): FormState {
   return {
-    title: '', destination: '', start_date: '', end_date: '', status: 'planned',
+    title: '', destination: '', destination_lng: null, destination_lat: null,
+    start_date: '', end_date: '', status: 'planned',
     traveler_count: 1, has_children: false, children_count: 0,
     family_mode: false, family_name: '',
   }
@@ -82,6 +88,8 @@ watch(open, async (v) => {
     Object.assign(form, {
       title: t.title || '',
       destination: t.destination || '',
+      destination_lng: t.destination_lng ?? null,
+      destination_lat: t.destination_lat ?? null,
       start_date: t.start_date || '',
       end_date: t.end_date || '',
       status: t.status || 'planned',
@@ -111,6 +119,17 @@ function validate(): string {
   return ''
 }
 
+function selectDestination(location: LocationSelection) {
+  form.destination = location.name
+  form.destination_lng = location.lng
+  form.destination_lat = location.lat
+}
+
+function clearDestinationCoordinates() {
+  form.destination_lng = null
+  form.destination_lat = null
+}
+
 function payload() {
   const total = Number(form.traveler_count) || 1
   // 未勾选儿童时强制归零，与后端 normalize_people 保持一致
@@ -118,6 +137,8 @@ function payload() {
   return {
     title: form.title.trim(),
     destination: form.destination.trim() || null,
+    destination_lng: form.destination_lng,
+    destination_lat: form.destination_lat,
     start_date: form.start_date || null,
     end_date: form.end_date || null,
     status: form.status,
@@ -165,7 +186,15 @@ async function submit() {
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">目的地</label>
-          <Input v-model="form.destination" placeholder="例如：成都" />
+          <LocationAutocomplete
+            v-model="form.destination"
+            placeholder="搜索并选择目的地，如：成都"
+            @select="selectDestination"
+            @clear="clearDestinationCoordinates"
+          />
+          <p class="text-[10px] text-muted-foreground">
+            {{ form.destination_lng !== null && form.destination_lat !== null ? '已记录所选目的地坐标' : '仅选择搜索结果会记录坐标，手动输入不会生成坐标' }}
+          </p>
         </div>
         <div class="space-y-1.5">
           <label class="text-xs font-medium">状态</label>

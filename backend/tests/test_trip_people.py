@@ -7,7 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -129,3 +129,79 @@ def test_put_partial_update_keeps_people_constraints(env):
     bad = env.client.put(f"/api/v1/trips/{trip_id}", json={"traveler_count": 2})
     assert bad.status_code == 422
     assert bad.json()["code"] == ErrorCode.VALIDATION
+
+
+def test_destination_coordinates_roundtrip_and_manual_rename_clears_them(env):
+    created = _create(
+        env.client,
+        destination="成都东站",
+        destination_lng=104.1415,
+        destination_lat=30.6298,
+    )
+    assert created.status_code == 200, created.text
+    data = created.json()["data"]
+    assert data["destination_lng"] == pytest.approx(104.1415)
+    assert data["destination_lat"] == pytest.approx(30.6298)
+
+    trip_id = data["id"]
+    updated = env.client.put(
+        f"/api/v1/trips/{trip_id}",
+        json={"destination": "成都东站", "destination_lng": 104.14, "destination_lat": 30.63},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["destination_lng"] == pytest.approx(104.14)
+
+    renamed = env.client.put(f"/api/v1/trips/{trip_id}", json={"destination": "成都"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data"]["destination_lng"] is None
+    assert renamed.json()["data"]["destination_lat"] is None
+
+    fetched = env.client.get(f"/api/v1/trips/{trip_id}")
+    assert fetched.json()["data"]["destination_lng"] is None
+    assert fetched.json()["data"]["destination_lat"] is None
+
+
+def test_overview_uses_sql_aggregate_counts(env):
+    created = _create(env.client).json()["data"]
+    trip_id = created["id"]
+    day = TripDay(id="overview-day", trip_id=trip_id, day_index=1, sort_key="d1")
+    env.db.add(day)
+    env.db.add_all([
+        PlanItem(id="planned-geo", trip_id=trip_id, day_id=day.id, bucket="day", type="place",
+                 title="已排已定位", lng=120.0, lat=30.0, sort_key="a"),
+        PlanItem(id="planned-no-geo", trip_id=trip_id, day_id=day.id, bucket="day", type="place",
+                 title="已排未定位", sort_key="b"),
+        PlanItem(id="unplanned-geo", trip_id=trip_id, day_id=None, bucket="main", type="place",
+                 title="待排已定位", lng=121.0, lat=31.0, sort_key="c"),
+        PlanItem(id="unplanned-partial-geo", trip_id=trip_id, day_id=None, bucket="main", type="place",
+                 title="待排坐标不全", lng=122.0, sort_key="d"),
+    ])
+    env.db.commit()
+
+    plan_selects = []
+
+    def capture_plan_select(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "plan_items" in statement:
+            plan_selects.append(statement)
+
+    engine = env.db.get_bind()
+    event.listen(engine, "before_cursor_execute", capture_plan_select)
+    try:
+        resp = env.client.get(f"/api/v1/trips/{trip_id}/overview")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture_plan_select)
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["days_count"] == 1
+    assert data["item_count"] == 4
+    assert data["planned_count"] == 2
+    assert data["unplanned_count"] == 2
+    assert data["geocoded_count"] == 2
+
+    assert len(plan_selects) == 1
+    sql = " ".join(plan_selects[0].lower().split())
+    assert "count(" in sql
+    assert "sum(" in sql
+    assert "case when" in sql
+    assert "plan_items.title" not in sql

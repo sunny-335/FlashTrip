@@ -2,11 +2,9 @@
 /** 全站外壳：顶部主导航 / 行程导航、手机底部导航、全局 AI 入口。
  *  三端由 ui store 的真实断点驱动：手机底部栏 + 收窄顶栏，平板与桌面维持顶部导航。
  */
-import { computed } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { LogOut, Settings, LayoutDashboard, MapPinned, Images, ArrowLeft, Share2 } from 'lucide-vue-next'
-import { ref } from 'vue'
-import ShareDialog from '@/components/collab/ShareDialog.vue'
 import { useToastStore } from '@/stores/toast'
 import TopNavCenter from './TopNavCenter.vue'
 import TripNavCenter from './TripNavCenter.vue'
@@ -14,6 +12,8 @@ import GlobalAgentFab from '@/components/agent/GlobalAgentFab.vue'
 import RiskBanner from '@/components/common/RiskBanner.vue'
 import { api } from '@/lib/api'
 import { useUiStore } from '@/stores/ui'
+
+const ShareDialog = defineAsyncComponent(() => import('@/components/collab/ShareDialog.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -72,7 +72,7 @@ async function logout() {
 
     <!-- 行程详情在手机端隐藏主导航后，保留返回与行程设置入口。 -->
     <div v-if="ui.isMobile && isTrip" class="sticky top-0 z-40 flex h-12 shrink-0 items-center justify-between border-b border-border bg-card px-3">
-      <button class="flex min-h-11 items-center gap-1 text-sm text-muted-foreground" @click="router.push('/trips')">
+      <button class="flex min-h-11 items-center gap-1 text-sm text-muted-foreground" @click="router.push('/dashboard')">
         <ArrowLeft class="size-4" /> 返回
       </button>
       <span class="truncate text-sm font-medium">{{ String(route.meta.title || '行程') }}</span>
@@ -105,7 +105,7 @@ async function logout() {
     </nav>
 
     <ShareDialog
-      v-if="isTrip"
+      v-if="isTrip && shareOpen"
       v-model="shareOpen"
       :trip-id="String(route.params.tripId)"
       @created="toast.success('分享链接已创建')"

@@ -3,7 +3,7 @@
  *  写工具二次确认，以及 GET /ai/tools 的全站可用操作清单（中文标签）。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { Sparkles, Send, Square, RotateCcw, X, Bot, Plus, Wrench, ChevronDown, Maximize2, Minimize2, Pencil, Trash2 } from 'lucide-vue-next'
+import { Sparkles, Send, Square, RotateCcw, X, Bot, Plus, Wrench, ChevronDown, Maximize2, Minimize2, Pencil, Trash2, TrainFront, Baby, WalletCards, ListChecks, Loader2 } from 'lucide-vue-next'
 import { api, ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -75,6 +75,33 @@ const scopeLabel = computed(() => {
   }
 })
 
+const composing = ref(false)
+const quickScenes = [
+  {
+    title: '周末高铁游', description: '两天一夜，少折返', icon: TrainFront,
+    prompt: '帮我规划一个周末高铁往返的两天一夜行程。优先结合当前行程；缺少出发地或目的地时先简要问我。每天安排 2～3 个重点，按地理区域减少折返，车次与票价只提示我去铁路 12306 核实。',
+  },
+  {
+    title: '亲子轻松行', description: '节奏舒缓，留足休息', icon: Baby,
+    prompt: '请基于当前行程给出亲子轻松游方案：减少早起和连续步行，安排午休、用餐与室内雨天备选，列出需要提前预约和核实开放时间的项目。先给建议，不要直接修改行程。',
+  },
+  {
+    title: '预算优化', description: '核对开销，找出节省空间', icon: WalletCards,
+    prompt: '读取当前行程的费用和预算，按住宿、餐饮、交通、门票等分类分析开销。区分已记录金额与估算，给出不影响核心体验的节省建议和需要补充的预算。',
+  },
+  {
+    title: '整理现有行程', description: '检查冲突，优化每日顺序', icon: ListChecks,
+    prompt: '读取当前行程日、已有安排和交通，检查日期遗漏、时间冲突与同城折返。按每天 2～3 个主要点位给出更合理的游览顺序和交通衔接；先展示调整建议，未经我确认不要写入。',
+  },
+]
+
+const streamingLabel = computed(() => {
+  const calls = agent.messages.flatMap((message) => message.toolCalls ?? [])
+  if (calls.some((call) => call.status === 'running')) return '正在查询行程与实时资料…'
+  const latest = agent.messages[agent.messages.length - 1]
+  return latest?.role === 'assistant' && latest.content ? '正在生成旅行建议…' : '正在理解你的需求…'
+})
+
 async function scrollToBottom() {
   await nextTick()
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
@@ -131,6 +158,18 @@ function send() {
   void scrollToBottom()
 }
 
+function sendQuick(prompt: string) {
+  if (agent.streaming) return
+  input.value = prompt
+  send()
+}
+
+function onInputKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || composing.value || event.isComposing) return
+  event.preventDefault()
+  send()
+}
+
 /** 单卡确认：把该调用交给 store，以 confirmToolCalls 回传后端执行。 */
 function confirm(call: ToolCall) {
   agent.confirm([call], context.value)
@@ -153,13 +192,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-lg"
-       :class="fullscreen ? 'fixed inset-3 z-50 h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] rounded-xl' : compact ? 'h-full w-full' : 'h-[460px] w-[380px]'">
+  <div class="agent-surface flex flex-col overflow-hidden rounded-2xl border border-primary/15 bg-card/95 shadow-2xl backdrop-blur-xl"
+       :class="fullscreen ? 'fixed inset-3 z-50 h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] rounded-2xl' : compact ? 'h-full w-full' : 'h-[460px] w-[380px]'">
     <!-- 标题栏 -->
-    <div class="flex items-center justify-between border-b border-border px-4 py-2.5">
-      <div class="flex items-center gap-2 text-sm font-medium">
-        <Sparkles class="h-4 w-4 text-primary" /> {{ props.title }}
-        <span class="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">{{ scopeLabel }}</span>
+    <div class="flex items-center justify-between border-b border-border/80 bg-gradient-to-r from-primary/[0.09] via-card/80 to-transparent px-4 py-3">
+      <div class="flex items-center gap-2 text-sm font-semibold">
+        <span class="flex h-7 w-7 items-center justify-center rounded-lg cover-gradient text-primary-foreground shadow-sm"><Sparkles class="h-4 w-4" /></span>
+        {{ props.title }}
+        <span class="rounded-full border border-primary/15 bg-primary/[0.07] px-2 py-0.5 text-[10px] font-normal text-primary">{{ scopeLabel }}</span>
       </div>
       <div class="flex items-center gap-1">
         <button class="rounded-md p-1 text-muted-foreground hover:bg-muted" :title="fullscreen ? '退出全屏' : '全屏'" @click="fullscreen = !fullscreen">
@@ -175,7 +215,7 @@ onMounted(() => {
     </div>
 
     <!-- 会话 / 模型 / 操作工具条 -->
-    <div class="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5 text-[11px]">
+    <div class="flex flex-wrap items-center gap-1.5 border-b border-border/80 bg-card/80 px-3 py-2 text-[11px]">
       <select
         v-model="conversationChoice"
         class="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -232,13 +272,29 @@ onMounted(() => {
     <p v-if="configError" class="border-b border-destructive/40 bg-destructive/5 px-3 py-1 text-[11px] text-destructive">{{ configError }}</p>
 
     <!-- 消息区 -->
-    <div ref="scroller" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
-      <div v-if="!agent.messages.length" class="grid h-full place-items-center text-center">
-        <div class="text-muted-foreground">
-          <Bot class="mx-auto mb-2 h-6 w-6" />
-          <p class="text-xs">问问行程安排、预算或想去的地方。</p>
-          <p v-if="context.summary" class="mt-1 max-w-[240px] text-[10px]">上下文：{{ context.summary }}</p>
+    <div ref="scroller" class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-gradient-to-b from-primary/[0.025] to-transparent p-4 text-sm">
+      <div v-if="!agent.messages.length" class="flex min-h-full flex-col justify-center py-1">
+        <div class="mb-3 text-center">
+          <span class="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bot class="h-5 w-5" /></span>
+          <p class="text-sm font-semibold text-foreground">今天想去哪里？</p>
+          <p class="mt-1 text-[11px] leading-relaxed text-muted-foreground">选一个场景，我会结合当前行程给你可执行的建议</p>
         </div>
+        <div class="grid grid-cols-2 gap-2" aria-label="快捷旅行场景">
+          <button
+            v-for="scene in quickScenes"
+            :key="scene.title"
+            type="button"
+            class="group rounded-xl border border-border/80 bg-card/85 p-2.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/35 hover:bg-primary/[0.045] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+            :disabled="agent.streaming"
+            @click="sendQuick(scene.prompt)"
+          >
+            <component :is="scene.icon" class="mb-1.5 h-4 w-4 text-primary transition-transform group-hover:scale-110" />
+            <p class="text-xs font-medium text-foreground">{{ scene.title }}</p>
+            <p class="mt-0.5 text-[10px] leading-relaxed text-muted-foreground">{{ scene.description }}</p>
+          </button>
+        </div>
+        <p class="mt-3 text-center text-[10px] leading-relaxed text-muted-foreground">车次、票价、库存与开放状态请以官方渠道为准</p>
+        <p v-if="context.summary" class="mx-auto mt-1 max-w-[290px] truncate text-center text-[10px] text-muted-foreground" :title="context.summary">当前：{{ context.summary }}</p>
       </div>
       <MessageBubble
         v-for="m in agent.messages"
@@ -248,6 +304,11 @@ onMounted(() => {
         @confirm="confirm"
         @cancel="cancel"
       />
+      <div v-if="agent.streaming" class="flex items-center gap-2 rounded-xl border border-primary/10 bg-primary/[0.055] px-3 py-2 text-[11px] text-primary" role="status" aria-live="polite">
+        <Loader2 class="h-3.5 w-3.5 animate-spin" />
+        <span>{{ streamingLabel }}</span>
+        <span class="ml-auto flex gap-0.5" aria-hidden="true"><i class="streaming-dot" /><i class="streaming-dot [animation-delay:150ms]" /><i class="streaming-dot [animation-delay:300ms]" /></span>
+      </div>
       <p v-if="agent.error" class="rounded-md border border-destructive/40 bg-destructive/5 px-2.5 py-1.5 text-xs text-destructive">
         {{ agent.error }}
       </p>
@@ -260,20 +321,47 @@ onMounted(() => {
     </div>
 
     <!-- 输入区 -->
-    <div class="flex items-end gap-2 border-t border-border p-3">
+    <div class="flex items-end gap-2 border-t border-border/80 bg-card/90 p-3">
       <textarea
         v-model="input"
         rows="2"
-        class="max-h-24 min-h-0 flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        placeholder="输入问题…（Enter 发送，Shift+Enter 换行）"
-        @keydown.enter.exact.prevent="send"
+        class="max-h-24 min-h-0 flex-1 resize-none rounded-xl border border-input bg-background/85 px-3 py-2 text-xs leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-ring/35"
+        placeholder="问问行程、预算或目的地…"
+        aria-label="发送给 AI 旅行助手的消息"
+        @compositionstart="composing = true"
+        @compositionend="composing = false"
+        @keydown="onInputKeydown"
       />
-      <Button v-if="agent.streaming" variant="outline" size="sm" class="h-9 px-2.5" title="停止生成" @click="agent.stop()">
+      <Button v-if="agent.streaming" variant="outline" size="sm" class="h-9 px-2.5" title="停止生成" aria-label="停止生成" @click="agent.stop()">
         <Square class="h-3.5 w-3.5" />
       </Button>
-      <Button v-else size="sm" class="h-9 px-2.5" :disabled="!input.trim()" @click="send">
+      <Button v-else size="sm" class="h-9 px-2.5" :disabled="!input.trim()" title="发送消息" aria-label="发送消息" @click="send">
         <Send class="h-3.5 w-3.5" />
       </Button>
     </div>
   </div>
 </template>
+
+<style scoped>
+.agent-surface {
+  background-image: radial-gradient(circle at 100% 0%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 32%);
+}
+.streaming-dot {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: streaming-pulse 900ms ease-in-out infinite alternate;
+}
+@keyframes streaming-pulse {
+  from { opacity: .25; transform: translateY(1px); }
+  to { opacity: 1; transform: translateY(-1px); }
+}
+@media (max-width: 768px) {
+  .agent-surface { backdrop-filter: blur(10px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .streaming-dot { animation: none; }
+}
+</style>

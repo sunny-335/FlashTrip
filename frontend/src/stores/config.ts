@@ -115,7 +115,7 @@ export interface InstallIn {
   /** 兼容字段：完整连接串。结构化字段齐全时后端优先使用结构化字段。 */
   database_url: string
   database_dialect: string
-  /** 结构化数据库字段（PostgreSQL 外部地址）。 */
+  /** 结构化数据库字段（PostgreSQL / MySQL 外部地址）。 */
   db_host: string
   db_port: number
   db_username: string
@@ -246,8 +246,8 @@ export function buildPayload(form: InstallIn, probe: WizardProbe): InstallIn {
     payload.redis_url = ''
     payload.redis_password = ''
   }
-  // SQLite 由后端固定为数据目录单文件，前端不提交连接串
-  if (payload.database_dialect !== 'postgresql') {
+  // SQLite 由后端固定为数据目录单文件；外部数据库保留完整结构化字段
+  if (payload.database_dialect === 'sqlite') {
     payload.database_url = ''
     payload.db_host = ''
     payload.db_username = ''

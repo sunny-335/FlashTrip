@@ -44,6 +44,8 @@ def normalize_people(traveler_count: int, has_children: bool, children_count: in
 class TripCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     destination: str | None = None
+    destination_lng: float | None = Field(default=None, ge=-180, le=180)
+    destination_lat: float | None = Field(default=None, ge=-90, le=90)
     start_date: date | None = None
     end_date: date | None = None
     cover_url: str | None = None
@@ -65,6 +67,8 @@ class TripUpdate(BaseModel):
 
     title: str | None = Field(default=None, min_length=1, max_length=255)
     destination: str | None = None
+    destination_lng: float | None = Field(default=None, ge=-180, le=180)
+    destination_lat: float | None = Field(default=None, ge=-90, le=90)
     start_date: date | None = None
     end_date: date | None = None
     cover_url: str | None = None
@@ -89,6 +93,8 @@ class TripOut(ORMModel):
     owner_id: str
     title: str
     destination: str | None = None
+    destination_lng: float | None = Field(default=None, ge=-180, le=180)
+    destination_lat: float | None = Field(default=None, ge=-90, le=90)
     start_date: date | None = None
     end_date: date | None = None
     cover_url: str | None = None
