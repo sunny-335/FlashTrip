@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     UPDATE_REPO: str = "sunny-335/FlashTrip"
     # 容器内监听端口：更新命令里的 -p 映射以它为容器侧端口
     PORT: int = 8000
+    # 宿主端口：只影响更新命令里的 -p 左侧；留空回退 8000（不强行与容器端口相同）
+    HOST_PORT: int = 0
 
     # ---- 首次启动自动创建的管理员 ----
     # 用户名默认 admin；密码留空时随机生成并仅在首次部署日志中输出一次。

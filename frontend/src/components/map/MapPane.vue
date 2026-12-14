@@ -175,8 +175,17 @@ watch(() => mapStore.currentProviderId, async (id) => {
       style: styleForProvider(p),
       coord: normalizeCoord(p.coordSystem),
     })
-    if (!ok && switcher.error.value) initError.value = switcher.error.value
-    else if (ok) initError.value = ''
+    if (ok) {
+      initError.value = ''
+      return
+    }
+    // 被更新的点击顶掉（error 为空）：不算失败，交给排队中的最新目标
+    if (!switcher.error.value) return
+    initError.value = switcher.error.value
+    // store 回落到画布实际底图，避免「设置里显示 B、地图仍是 A」
+    if (activeProviderId && mapStore.currentProviderId !== activeProviderId) {
+      mapStore.select(activeProviderId)
+    }
   } catch (e) {
     initError.value = (e as Error)?.message || '地图样式无效'
   }

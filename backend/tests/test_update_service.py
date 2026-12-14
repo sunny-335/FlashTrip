@@ -14,6 +14,7 @@ def _fake_settings(**overrides):
         "IMAGE": "ghcr.io/sunny-335/flashtrip",
         "UPDATE_REPO": "sunny-335/FlashTrip",
         "PORT": 8000,
+        "HOST_PORT": 0,
     }
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -44,12 +45,23 @@ def test_build_commands_fills_port_and_omits_key_when_from_config(monkeypatch):
 
     commands = update_service.build_commands("0.2.0")
 
-    assert "-p 9000:9000" in commands
+    # 容器侧用实际监听端口，宿主侧未配置时回退 8000
+    assert "-p 8000:9000" in commands
     assert "ghcr.io/sunny-335/flashtrip:0.2.0" in commands
     assert "-v flashtrip-data:/data" in commands
     assert "--restart unless-stopped" in commands
     # config 方式：密钥在数据卷里，命令不重复传入
     assert "FLASHTRIP_SECRET_KEY" not in commands
+
+
+def test_build_commands_uses_host_port_env(monkeypatch):
+    """宿主端口由 FLASHTRIP_HOST_PORT 承接：映射到宿主 8080 的实例更新后不能变回 8000。"""
+    monkeypatch.setattr(
+        update_service, "get_settings", lambda: _fake_settings(PORT=8000, HOST_PORT=8080),
+    )
+
+    assert "-p 8080:8000" in update_service.build_commands("0.2.0")
+
 
 
 def test_build_commands_includes_key_when_from_env(monkeypatch):

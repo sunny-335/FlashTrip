@@ -2,6 +2,10 @@
  *  ① 相机快照 ② overlayRegistry 保存 source/layer spec、z-order、marker、选中态
  *  ③ switching=true 屏蔽交互 ④ setStyle ⑤ once('style.load') → jumpTo → 按 z 重放
  *  → 按新坐标系重建 marker → 恢复选中态 ⑥ 异常回滚 prevStyle，UI 全程显示「切换中」。
+ *
+ *  连续快速点击：以最后一次点击为准排队处理。切换中再点不会直接丢弃（丢弃会让
+ *  store 显示 B 而画布仍是 A），而是排队等当前切换结束后立即执行最新目标；
+ *  中间被顶掉的目标以 false 结束且不写 error，调用方据此不做回滚。
  */
 import { ref, type Ref } from 'vue'
 import type { Map as MlMap, StyleSpecification } from 'maplibre-gl'
@@ -77,6 +81,8 @@ function applyStyle(map: MlMap, style: string | MapStyleSpec): Promise<void> {
 export function useMapSwitch(host: MapSwitchHost): MapSwitchApi {
   const switching = ref(false)
   const error = ref('')
+  /** 切换进行中又被请求的目标：只保留最后一次点击，保证「以最后一次点击为准」。 */
+  let pending: { target: MapSwitchTarget; resolve: (ok: boolean) => void } | null = null
 
   /** 屏蔽地图交互：DOM Marker / 画布上的指针事件全部临时关闭。 */
   function setInteractive(map: MlMap, enabled: boolean): void {
@@ -102,13 +108,10 @@ export function useMapSwitch(host: MapSwitchHost): MapSwitchApi {
     host.restoreSelection(snap.selectedId)
   }
 
-  async function switchTo(target: MapSwitchTarget): Promise<boolean> {
-    const map = host.getMap()
-    if (!map || switching.value) return false
-
+  /** 应用单个目标；失败时回滚到切换前的 style 并记录错误文案。 */
+  async function applyTarget(map: MlMap, target: MapSwitchTarget): Promise<boolean> {
     const snap = snapshotOverlays(map, host.getMarkers(), host.getSelectedId())
     const applied = host.getApplied()
-    switching.value = true
     error.value = ''
     setInteractive(map, false)
     try {
@@ -129,8 +132,44 @@ export function useMapSwitch(host: MapSwitchHost): MapSwitchApi {
       return false
     } finally {
       setInteractive(map, true)
+    }
+  }
+
+  async function switchTo(target: MapSwitchTarget): Promise<boolean> {
+    const map = host.getMap()
+    if (!map) return false
+    // 已在切换中：排队，等当前目标结束后立即应用最新一次点击
+    if (switching.value) {
+      const previous = pending
+      return new Promise<boolean>((resolve) => {
+        pending = { target, resolve }
+        // 被新点击顶掉的目标直接以 false 结束（不写 error，调用方不据此回滚）
+        previous?.resolve(false)
+      })
+    }
+
+    switching.value = true
+    let current: { target: MapSwitchTarget; resolve: (ok: boolean) => void } | null = {
+      target,
+      resolve: () => {},
+    }
+    let firstResult = false
+    let first = true
+    try {
+      while (current) {
+        const ok = await applyTarget(map, current.target)
+        if (first) {
+          firstResult = ok
+          first = false
+        }
+        current.resolve(ok)
+        current = pending
+        pending = null
+      }
+    } finally {
       switching.value = false
     }
+    return firstResult
   }
 
   return { switching, error, switchTo }

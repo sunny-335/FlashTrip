@@ -38,8 +38,8 @@ const NAV_TIMEOUT = 6000
 const API_TIMEOUT = 4000
 /** 只读接口缓存的条目上限，避免长期使用后无限膨胀。 */
 const API_CACHE_LIMIT = 80
-/** 登录态相关接口不落缓存，避免把旧登录态回放给下一个用户；健康检查用于实时探活。 */
-const API_NO_CACHE = [/^\/api\/v1\/auth\//, /^\/api\/v1\/health$/]
+/** 登录态相关接口不落缓存，避免把旧登录态回放给下一个用户；健康探针用于实时探活。 */
+const API_NO_CACHE = [/^\/api\/v1\/auth\//, /^\/api\/v1\/health(\/|$)/]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

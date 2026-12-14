@@ -1,62 +1,23 @@
 <script setup lang="ts">
 /**
  * 设置页侧边导航：桌面竖排分组菜单（宽约 220px），手机 / 平板收成顶部横向可滚动标签。
- * 选中态为青绿左边框 + 浅底，不使用渐变；分组与图标在此内聚维护。
+ * 选中态为青绿左边框 + 浅底，不使用渐变；分组由 sections.ts 统一定义，
+ * 并按当前角色过滤（成员看不到实例级设置）。
  */
-import {
-  Sun, Eye, Bot, MapPinned, CloudSun, Mail, ShieldCheck, Archive, HardDrive, Users, Package,
-} from 'lucide-vue-next'
-import type { Component } from 'vue'
+import { computed } from 'vue'
+import type { SidebarGroup, SidebarItem } from './sections'
 
-export interface SidebarItem {
-  key: string
-  label: string
-  icon: Component
-}
-export interface SidebarGroup {
-  label: string
-  items: SidebarItem[]
-}
-
-defineProps<{ active: string }>()
+const props = defineProps<{ active: string; groups: SidebarGroup[] }>()
 const emit = defineEmits<{ select: [key: string] }>()
 
-const groups: SidebarGroup[] = [
-  {
-    label: '个性化',
-    items: [
-      { key: 'appearance', label: '外观', icon: Sun },
-      { key: 'moments', label: '瞬间默认可见性', icon: Eye },
-      { key: 'people', label: '家庭与人员', icon: Users },
-    ],
-  },
-  {
-    label: '服务接入',
-    items: [
-      { key: 'ai', label: '人工智能', icon: Bot },
-      { key: 'map', label: '地图', icon: MapPinned },
-      { key: 'weather', label: '天气', icon: CloudSun },
-      { key: 'mail', label: '邮件通知', icon: Mail },
-    ],
-  },
-  {
-    label: '账户与数据',
-    items: [
-      { key: 'storage', label: '对象存储', icon: HardDrive },
-      { key: 'account', label: '账户与安全', icon: ShieldCheck },
-      { key: 'backup', label: '备份', icon: Archive },
-      { key: 'about', label: '版本与更新', icon: Package },
-    ],
-  },
-]
-const flatItems: SidebarItem[] = groups.flatMap((g) => g.items)
+const flatItems = computed<SidebarItem[]>(() => props.groups.flatMap((g) => g.items))
 </script>
 
 <template>
   <aside class="lg:w-[220px] lg:shrink-0">
     <!-- 桌面：竖排分组菜单常驻 -->
     <nav class="hidden lg:flex lg:flex-col gap-0.5">
-      <div v-for="g in groups" :key="g.label" class="mb-3">
+      <div v-for="g in props.groups" :key="g.label" class="mb-3">
         <p class="mb-1 px-3 text-[11px] font-medium text-muted-foreground">{{ g.label }}</p>
         <button
           v-for="item in g.items"

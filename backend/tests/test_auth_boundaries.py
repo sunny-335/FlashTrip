@@ -237,14 +237,31 @@ def test_upload_rejects_trip_outsider(media_env, monkeypatch):
     assert resp.json()["code"] == ErrorCode.FORBIDDEN
 
 
-def test_upload_allows_trip_member(media_env, monkeypatch):
+def test_upload_requires_write_permission(media_env, monkeypatch):
+    """只读成员不得上传：上传是写入行为，trip:read 不足以放行。"""
     _login_as(media_env.client, monkeypatch, "stranger-1")
     resp = media_env.client.post(
         "/api/v1/uploads",
         files={"file": ("note.png", b"\x89PNG\r\n\x1a\nhello", "image/png")},
         data={"trip_id": "trip-2", "kind": "file"},
     )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["code"] == ErrorCode.FORBIDDEN
+
+
+def test_upload_allowed_with_moment_write(media_env, monkeypatch):
+    _login_as(media_env.client, monkeypatch, "stranger-1")
+    media_env.db.add(Permission(
+        id="perm-2", trip_member_id="tm-2", permission_key="moment:write", granted=True,
+    ))
+    media_env.db.commit()
+    resp = media_env.client.post(
+        "/api/v1/uploads",
+        files={"file": ("note.png", b"\x89PNG\r\n\x1a\nhello", "image/png")},
+        data={"trip_id": "trip-2", "kind": "file"},
+    )
     assert resp.status_code == 200, resp.text
+
 
 
 def test_download_rejects_logged_in_outsider(media_env, monkeypatch):

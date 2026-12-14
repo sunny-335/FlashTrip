@@ -54,9 +54,10 @@ docker logs flashtrip | grep -A5 "首次启动初始化完成"
    可点「稍后配置」跳过，之后在「设置 → 人工智能」补配。
 3. 主密钥在首次启动时自动生成并持久化到 `/data/config.json`，后续启动复用，**不会出现在日志里**。
 
-健康检查：`curl http://localhost:8000/api/v1/health`
+健康检查分两个口径：`/api/v1/health/live` 只看进程存活（镜像 HEALTHCHECK 用它，不查数据库），
+`/api/v1/health/ready` 要求数据库可用（未就绪返回 503，供反代摘流），`/api/v1/health` 返回完整明细。
 
-> 容器默认监听 8000。仅更换宿主机端口用 `-p 6781:8000`；如需容器内一并改端口，加 `-e FLASHTRIP_PORT=6781` 并配合 `-p 6781:6781`。反向代理目标须与容器内端口一致，否则返回 502。
+> 容器默认监听 8000。仅更换宿主机端口用 `-p 6781:8000`；如需容器内一并改端口，加 `-e FLASHTRIP_PORT=6781` 并配合 `-p 6781:6781`。反向代理目标须与容器内端口一致，否则返回 502。宿主端口与容器端口不同时再设置 `-e FLASHTRIP_HOST_PORT=6781`，设置页生成的更新命令才会保留正确的映射。
 
 ### 数据库与 Redis（可选）
 
@@ -105,7 +106,9 @@ docker pull ghcr.io/sunny-335/flashtrip:latest && docker rm -f flashtrip && dock
 docker compose pull && docker compose up -d --force-recreate
 ```
 
-更新后确认：`docker exec flashtrip curl -fsS http://127.0.0.1:8000/api/v1/health`
+更新后确认：`docker exec flashtrip curl -fsS http://127.0.0.1:8000/api/v1/health/ready`
+
+设置页「版本与更新」生成的命令里，`-p 宿主端口:容器端口` 分别来自 `FLASHTRIP_HOST_PORT`（留空回退 8000）与 `FLASHTRIP_PORT`。
 
 ## 功能
 
@@ -141,7 +144,7 @@ pnpm dev
 | --- | --- |
 | `/data/config.json` | 权威配置：SQLite 连接、安装状态、`install_id`、`secret_key`、首次引导状态（原子写入 + DB 镜像） |
 | DB `app_config` | 配置镜像，config.json 丢失时用于恢复 |
-| 环境变量 | `FLASHTRIP_` 前缀：`SECRET_KEY` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `DATABASE_URL`（仅 sqlite）/ `REDIS_URL` / `PORT` / `DATA_DIR` / `STATIC_DIR` / `LOG_LEVEL` / `TZ` / `VERSION` |
+| 环境变量 | `FLASHTRIP_` 前缀：`SECRET_KEY` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` / `DATABASE_URL`（仅 sqlite）/ `REDIS_URL` / `PORT` / `HOST_PORT` / `DATA_DIR` / `STATIC_DIR` / `LOG_LEVEL` / `TZ` / `VERSION` |
 | 加密列 | LLM / 地图 / 邮件 / 天气密钥用 Fernet 加密，主密钥存于 config.json 或 `FLASHTRIP_SECRET_KEY` |
 
 主密钥丢失后密文不可解，必须备份 `/data` 卷。API Key 只在首次引导或设置页填写，不进镜像、不进仓库。
@@ -162,10 +165,11 @@ deploy/     外部 Redis 连接示例
 
 | 现象 | 处理 |
 | --- | --- |
-| 反向代理 502 | 容器内端口与映射/反代目标不一致；用 `docker exec flashtrip curl -fsS http://127.0.0.1:8000/api/v1/health` 确认 |
+| 反向代理 502 | 容器内端口与映射/反代目标不一致；用 `docker exec flashtrip curl -fsS http://127.0.0.1:8000/api/v1/health/live` 确认进程存活，再看 `/health/ready` 是否就绪 |
 | SSE 流式中断 | 反代需 `proxy_buffering off;`、`proxy_read_timeout 300s;`、`proxy_http_version 1.1;` |
 | `/api/*` 返回 index.html | 静态托管注册顺序必须为 API → `/assets` → catch-all |
 | SQLite `database is locked` | 单进程 uvicorn + WAL；禁止 `--workers>1` |
+| 数据库短暂不可用 | 存活探针不查库，容器不会因此反复重启；就绪探针返回 503，交给编排系统摘流 |
 | 切换底图后标记消失 | `setStyle()` 为破坏性操作，需相机快照与 overlay 重放 |
 | 重启后管理员被重新创建 | 确认 `/data` 卷持久化且 `config.json` 存在；初始化只在 `installed=false` 时执行 |
 | 忘记初始密码 | 在容器内执行 `python -m app.cli admin:reset` 重置为新的随机密码（仅输出一次） |

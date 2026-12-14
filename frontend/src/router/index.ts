@@ -1,6 +1,13 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import { markOffline, markOnline } from '@/lib/network'
+import {
+  emptyBootstrapState, normalizeBootstrap, offlineBootstrapState, resolveGuardRedirect,
+  type BootstrapState,
+} from '@/lib/boot'
+
+// 引导状态结构与分流决策在 @/lib/boot（纯逻辑，可单测）；此处保持原有导出路径兼容
+export type { BootstrapState, BootstrapUser, OnboardingState } from '@/lib/boot'
 
 /**
  * 视图按需加载：import.meta.glob 只匹配磁盘上存在的文件，
@@ -40,47 +47,6 @@ const routes: RouteRecordRaw[] = [
 
 const router = createRouter({ history: createWebHistory(), routes })
 
-export interface OnboardingState {
-  ai_configured: boolean
-  ai_skipped: boolean
-  completed: boolean
-}
-export interface BootstrapUser {
-  id: string
-  username: string
-  display_name: string
-  role: string
-  must_set_password: boolean
-}
-export interface BootstrapState {
-  installed: boolean
-  unlocked: boolean
-  authenticated: boolean
-  passwordResetRequired: boolean
-  installId: string
-  version: string
-  onboarding: OnboardingState
-  user: BootstrapUser | null
-  /** 服务器不可达且没有本地快照：无法判定安装 / 登录状态，只能停到离线页 */
-  offline: boolean
-}
-
-const EMPTY_ONBOARDING: OnboardingState = { ai_configured: false, ai_skipped: false, completed: false }
-
-function emptyState(): BootstrapState {
-  return {
-    installed: false,
-    unlocked: false,
-    authenticated: false,
-    passwordResetRequired: false,
-    installId: '',
-    version: '',
-    onboarding: { ...EMPTY_ONBOARDING },
-    user: null,
-    offline: false,
-  }
-}
-
 /** 本地快照：解决「强制刷新每次都重新探测首次安装」——安装状态稳定，冷加载先用快照决策。 */
 const STORAGE_KEY = 'flashtrip.bootstrap.v1'
 /** 快照新鲜期：期内路由切换不再发起校验请求；过期后后台 ETag 校验一次。 */
@@ -100,7 +66,7 @@ function readStored(): CachedBoot | null {
     const parsed = JSON.parse(raw) as Partial<CachedBoot>
     if (!parsed || typeof parsed !== 'object' || !parsed.state) return null
     return {
-      state: { ...emptyState(), ...parsed.state },
+      state: { ...emptyBootstrapState(), ...parsed.state },
       etag: typeof parsed.etag === 'string' ? parsed.etag : '',
       at: typeof parsed.at === 'number' ? parsed.at : 0,
     }
@@ -116,34 +82,6 @@ function writeStored(cache: CachedBoot | null): void {
     else window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cache))
   } catch {
     /* 隐私模式 / 配额不足：忽略，退化为内存缓存 */
-  }
-}
-
-function normalize(data: Record<string, unknown> | undefined): BootstrapState {
-  const raw = (data?.onboarding ?? {}) as Record<string, unknown>
-  const user = data?.user as Record<string, unknown> | null | undefined
-  return {
-    installed: Boolean(data?.installed),
-    unlocked: Boolean(data?.unlocked),
-    authenticated: Boolean(data?.authenticated),
-    passwordResetRequired: Boolean(data?.password_reset_required),
-    installId: String(data?.install_id ?? ''),
-    version: String(data?.version ?? ''),
-    onboarding: {
-      ai_configured: Boolean(raw.ai_configured),
-      ai_skipped: Boolean(raw.ai_skipped),
-      completed: Boolean(raw.completed),
-    },
-    user: user
-      ? {
-          id: String(user.id ?? ''),
-          username: String(user.username ?? ''),
-          display_name: String(user.display_name ?? ''),
-          role: String(user.role ?? 'member'),
-          must_set_password: Boolean(user.must_set_password),
-        }
-      : null,
-    offline: false,
   }
 }
 
@@ -196,13 +134,13 @@ async function fetchBootstrap(etag?: string): Promise<{ state: BootstrapState; e
     markOnline()
   }
   if (resp.status === 304) {
-    return { state: bootCache?.state ?? emptyState(), etag: etag ?? '', notModified: true }
+    return { state: bootCache?.state ?? emptyBootstrapState(), etag: etag ?? '', notModified: true }
   }
   // 离线兜底（503）等异常响应必须走失败分支，绝不能被当成「未安装」
   if (!resp.ok) throw new Error(`bootstrap ${resp.status}`)
   const body = await resp.json()
   return {
-    state: normalize(body?.data as Record<string, unknown> | undefined),
+    state: normalizeBootstrap(body?.data as Record<string, unknown> | undefined),
     etag: resp.headers.get('ETag') ?? '',
     notModified: false,
   }
@@ -215,7 +153,7 @@ const OFFLINE_RETRY_MS = 5000
 
 function currentOfflineState(): BootstrapState {
   offlineAt = Date.now()
-  offlineState = { ...emptyState(), offline: true }
+  offlineState = offlineBootstrapState()
   return offlineState
 }
 
@@ -261,10 +199,10 @@ export async function bootstrap(force = false): Promise<BootstrapState> {
   const gen = bootGeneration
   bootPending = fetchBootstrap(bootCache?.etag)
     .then((r) => {
-      if (gen !== bootGeneration) return bootCache?.state ?? prev ?? emptyState()
+      if (gen !== bootGeneration) return bootCache?.state ?? prev ?? emptyBootstrapState()
       if (r.notModified) {
         touchCache(r.etag)
-        return bootCache?.state ?? prev ?? emptyState()
+        return bootCache?.state ?? prev ?? emptyBootstrapState()
       }
       offlineState = null
       applyState(r.state, r.etag)
@@ -272,7 +210,7 @@ export async function bootstrap(force = false): Promise<BootstrapState> {
     })
     .catch(() => {
       // 服务不可达：保留本地快照；无快照时进入离线态（绝不落安装向导）
-      if (gen !== bootGeneration) return bootCache?.state ?? prev ?? emptyState()
+      if (gen !== bootGeneration) return bootCache?.state ?? prev ?? emptyBootstrapState()
       markOffline()
       if (bootCache) return bootCache.state
       return currentOfflineState()
@@ -293,38 +231,15 @@ export function clearBootstrapCache(): void {
 }
 
 router.beforeEach(async (to) => {
-  // 公开页（分享行程）跳过安装守卫与登录守卫，未登录也可访问
+  // 公开页（分享行程）跳过安装守卫与登录守卫，未登录也可访问（也避免多一次引导请求）
   if (to.meta.public) return true
   const status = await bootstrap()
-
-  // 状态未知（服务器不可达且本地无快照）：只允许停在离线页，不能假定「未安装」
-  if (status.offline) {
-    return to.path === '/offline'
-      ? true
-      : { path: '/offline', query: to.fullPath === '/' ? undefined : { next: to.fullPath } }
-  }
-  // 恢复在线后离开离线页，按真实状态重新分流
-  if (to.path === '/offline') {
-    if (!status.installed) return { path: '/install' }
-    return status.authenticated ? { path: '/dashboard' } : { path: '/login' }
-  }
-
-  if (!status.installed) {
-    return to.path === '/install' ? true : { path: '/install' }
-  }
-  // 首次登录（含自动创建的管理员）必须改密；停留在登录页弹出不可关闭的改密弹窗
-  if (status.passwordResetRequired) {
-    return to.path === '/login' ? true : { path: '/login', query: { reset: '1', next: to.fullPath } }
-  }
-  if (to.path === '/install' && !status.unlocked) {
-    return { path: '/login' }
-  }
-  if (to.meta.standalone) return true
-  if (to.path === '/login') return true
-  if (!status.authenticated) {
-    return { path: '/login', query: { next: to.fullPath } }
-  }
-  return true
+  return resolveGuardRedirect(status, {
+    path: to.path,
+    fullPath: to.fullPath,
+    standalone: Boolean(to.meta.standalone),
+    public: Boolean(to.meta.public),
+  }) ?? true
 })
 
 /**

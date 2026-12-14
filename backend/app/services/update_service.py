@@ -111,10 +111,15 @@ def _fetch_latest() -> tuple[str, str, str]:
 def build_commands(version: str) -> str:
     """生成可复制的更新命令。
 
-    端口用容器内实际监听端口（-p 前后一致）；主密钥仅在以 env 方式提供时回填。
+    容器内端口取实际监听端口（settings.PORT）；宿主端口由 FLASHTRIP_HOST_PORT
+    单独描述，未设置时回退 8000 —— 用户常把容器映射到宿主 80/8080，
+    生成命令不能再假设两者相同，否则更新后端口就变了。
+    主密钥仅在以 env 方式提供时回填。
     """
     settings = get_settings()
     port = settings.PORT or 8000
+    # 未配置宿主端口时回退 8000：与镜像默认对外端口一致
+    host_port = settings.HOST_PORT or 8000
     image_ref = f"{settings.IMAGE}:{version}" if version else settings.IMAGE
     # 沿用当前容器实际生效的时区：写死 Asia/Shanghai 会让以 -e TZ=... 部署的实例
     # 在更新后悄悄改回上海时区（定时提醒/日报时间全部偏移）。
@@ -127,7 +132,7 @@ def build_commands(version: str) -> str:
         "docker rm flashtrip",
         "",
         "docker run -d --name flashtrip \\",
-        f"  -p {port}:{port} \\",
+        f"  -p {host_port}:{port} \\",
         "  -v flashtrip-data:/data \\",
         f"  -e TZ={timezone} \\",
     ]

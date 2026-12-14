@@ -37,6 +37,9 @@ _WEATHER_DEFAULTS: dict[str, Any] = {
     # 默认关闭：邮件功能属主动开启项，避免用户配置完邮箱后意外收到每日邮件。
     "daily_reminder_enabled": False,
     "daily_reminder_time": "07:30",
+    # 最近一次「每日提醒」实际派发的日期（YYYY-MM-DD）：调度器据此保证
+    # 当天只补发一次、跨天自动重置，进程重启也不会重复发送。
+    "daily_reminder_last_sent": "",
 }
 
 # 前端提交明文键 -> 落盘密文字段
@@ -256,7 +259,26 @@ def get_daily_reminder_config() -> dict:
     return {
         "enabled": bool(cfg.get("daily_reminder_enabled")),
         "time": _normalize_hhmm(cfg.get("daily_reminder_time")),
+        "last_sent": str(cfg.get("daily_reminder_last_sent") or ""),
     }
+
+
+def mark_daily_reminder_sent(day_iso: str) -> None:
+    """记录「每日提醒」已在某天派发过，写入 config.json 的 weather 段。
+
+    只改这一个字段：不触碰供应商凭据与开关，也不做 qweather 必填校验，
+    避免调度线程因为无关配置不完整而写盘失败。
+    """
+    store = get_config_store()
+    full = store.load()
+    section = dict(_WEATHER_DEFAULTS)
+    if isinstance(full.get("weather"), dict):
+        for key, value in full["weather"].items():
+            if key in _WEATHER_DEFAULTS:
+                section[key] = value
+    section["daily_reminder_last_sent"] = str(day_iso or "")
+    full["weather"] = section
+    store.save(full)
 
 
 def save_weather_config(cfg: dict) -> dict:

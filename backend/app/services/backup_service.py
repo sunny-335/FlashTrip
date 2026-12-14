@@ -368,7 +368,12 @@ _last_backup_date = ""
 
 
 def run_daily_weather_reminders(now: datetime | None = None, db=None) -> dict:
-    """对在途行程发送当日天气+出行建议邮件；同一行程同一天只发一次。
+    """对在途行程发送当日天气+出行建议邮件；当天只派发一次（跨天重置）。
+
+    触发口径是「到点后的第一次巡检」，而不是「恰好等于配置的那一分钟」：
+    守护线程每 60s 巡检一次，容器重启 / 进程繁忙都可能错过那一分钟，
+    精确匹配会导致当天完全没有提醒。去重不依赖邮件日志（发送失败也该
+    记一次已派发），而是把派发日期持久化到 config.json，进程重启后仍有效。
 
     返回 {enabled, fired, sent, failed, skipped}；单项失败不影响其它行程，
     且绝不向上抛异常（供守护线程与测试直接调用）。
@@ -379,9 +384,15 @@ def run_daily_weather_reminders(now: datetime | None = None, db=None) -> dict:
     reminder = weather_service.get_daily_reminder_config()
     if not reminder.get("enabled"):
         return {"enabled": False, "fired": False, "sent": 0, "failed": 0, "skipped": 0}
-    # 仅在配置的发送时刻所在的这一分钟内触发（每分钟巡检一次，命中即发）
-    if now.strftime("%H:%M") != reminder.get("time"):
-        return {"enabled": True, "fired": False, "sent": 0, "failed": 0, "skipped": 0}
+    day_iso = now.date().isoformat()
+    # 未到发送时刻：本轮不处理（到点后由下一次巡检补发）
+    if now.strftime("%H:%M") < str(reminder.get("time") or "00:00"):
+        return {"enabled": True, "fired": False, "sent": 0, "failed": 0, "skipped": 0,
+                "reason": "未到发送时刻"}
+    # 当天已派发过：即使进程重启也不再重发
+    if str(reminder.get("last_sent") or "") == day_iso:
+        return {"enabled": True, "fired": False, "sent": 0, "failed": 0, "skipped": 0,
+                "reason": "今日已发送"}
     try:
         if not mail_service.get_mail_config().get("enabled"):
             return {"enabled": True, "fired": False, "sent": 0, "failed": 0, "skipped": 0,
@@ -403,10 +414,11 @@ def run_daily_weather_reminders(now: datetime | None = None, db=None) -> dict:
             return {"enabled": True, "fired": False, "sent": 0, "failed": 0, "skipped": 0}
 
     sent = failed = skipped = 0
-    day_iso = now.date().isoformat()
+    attempted = 0
     try:
         for trip in weather_service.check_active_trips(session):
             trip_id = str(trip.get("trip_id") or "")
+            attempted += 1
             try:
                 if mail_service.daily_reminder_sent(session, trip_id, day_iso):
                     skipped += 1
@@ -430,7 +442,15 @@ def run_daily_weather_reminders(now: datetime | None = None, db=None) -> dict:
                 session.close()
             except Exception:
                 log.warning("backup.daily_reminder_close_failed")
+    # 今天确实尝试过派发（哪怕部分失败）就落盘，保证当天不再重复打扰收件人；
+    # 没有在途行程时保持未派发状态，下一个巡回继续观察。
+    if attempted:
+        try:
+            weather_service.mark_daily_reminder_sent(day_iso)
+        except Exception as exc:  # noqa: BLE001  记录失败只会导致下次重试
+            log.warning("backup.daily_reminder_mark_failed", error=type(exc).__name__)
     return {"enabled": True, "fired": True, "sent": sent, "failed": failed, "skipped": skipped}
+
 
 
 def _tick() -> None:

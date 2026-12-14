@@ -47,13 +47,22 @@ def db():
     engine.dispose()
 
 
-def _patch(monkeypatch, *, trips=None, enabled=True, time="07:30", mail_enabled=True):
-    monkeypatch.setattr(weather_service, "get_daily_reminder_config",
-                        lambda: {"enabled": enabled, "time": time})
+def _patch(monkeypatch, *, trips=None, enabled=True, time="07:30", mail_enabled=True,
+           last_sent=""):
+    """替换调度配置与「已派发日期」记录，返回可观察的持久化标记（跨调用共享）。"""
+    marker = {"last_sent": last_sent}
+
+    def fake_config():
+        return {"enabled": enabled, "time": time, "last_sent": marker["last_sent"]}
+
+    monkeypatch.setattr(weather_service, "get_daily_reminder_config", fake_config)
+    monkeypatch.setattr(weather_service, "mark_daily_reminder_sent",
+                        lambda day: marker.__setitem__("last_sent", day))
     monkeypatch.setattr(mail_service, "get_mail_config", lambda: {"enabled": mail_enabled})
     monkeypatch.setattr(weather_service, "check_active_trips",
                         lambda session, today=None: list(_TRIPS if trips is None else trips))
     monkeypatch.setattr(weather_service, "fetch_weather", lambda city, **kwargs: _WEATHER)
+    return marker
 
 
 def _record_send(monkeypatch):
@@ -98,17 +107,57 @@ def test_daily_reminder_not_repeated_same_day(monkeypatch, db):
     assert first["sent"] == 2 and first["skipped"] == 0
     assert sorted(sent_trips) == ["trip-1", "trip-2"]
 
-    second = bs.run_daily_weather_reminders(now=TARGET, db=db)
-    assert second["sent"] == 0 and second["skipped"] == 2
+    # 同一天第二次巡检（哪怕晚了一小时）必须直接跳过，且不再查在途行程
+    second = bs.run_daily_weather_reminders(now=datetime(2026, 11, 23, 8, 5), db=db)
+    assert second["fired"] is False and second["sent"] == 0
     assert sorted(sent_trips) == ["trip-1", "trip-2"], "同一天不得重复发送"
 
 
-def test_daily_reminder_respects_configured_time(monkeypatch, db):
+def test_daily_reminder_catches_up_after_configured_time(monkeypatch, db):
+    """错过 07:30 那一分钟（重启 / 繁忙）后仍要在当天补发一次。"""
     _patch(monkeypatch)
     sent_trips = _record_send(monkeypatch)
-    result = bs.run_daily_weather_reminders(now=datetime(2026, 11, 23, 8, 5), db=db)
+
+    result = bs.run_daily_weather_reminders(now=datetime(2026, 11, 23, 9, 12), db=db)
+
+    assert result["fired"] is True and result["sent"] == 2
+    assert sorted(sent_trips) == ["trip-1", "trip-2"]
+
+
+def test_daily_reminder_not_before_configured_time(monkeypatch, db):
+    _patch(monkeypatch)
+    sent_trips = _record_send(monkeypatch)
+    result = bs.run_daily_weather_reminders(now=datetime(2026, 11, 23, 6, 40), db=db)
     assert result["fired"] is False and result["sent"] == 0
     assert sent_trips == []
+
+
+def test_daily_reminder_dedupes_by_persisted_marker(monkeypatch, db):
+    """去重必须依赖持久化的「上次发送日期」，而不是邮件日志（失败也要算发过）。"""
+    marker = _patch(monkeypatch)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        mail_service, "send_weather_advice",
+        lambda session, trip, **kw: (calls.append(trip["trip_id"]), {"sent": 1, "failed": 0})[1],
+    )
+
+    first = bs.run_daily_weather_reminders(now=TARGET, db=db)
+    assert first["sent"] == 2 and marker["last_sent"] == "2026-11-23"
+
+    second = bs.run_daily_weather_reminders(now=datetime(2026, 11, 23, 18, 0), db=db)
+    assert second["fired"] is False
+    assert sorted(calls) == ["trip-1", "trip-2"], "持久化标记有效时不得再发"
+
+
+def test_daily_reminder_resets_next_day(monkeypatch, db):
+    _patch(monkeypatch, last_sent="2026-11-22")
+    sent_trips = _record_send(monkeypatch)
+
+    result = bs.run_daily_weather_reminders(now=TARGET, db=db)
+
+    assert result["fired"] is True and result["sent"] == 2
+    assert sorted(sent_trips) == ["trip-1", "trip-2"], "跨天后必须重新发送"
+
 
 
 def test_daily_reminder_disabled(monkeypatch, db):

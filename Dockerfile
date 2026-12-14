@@ -112,8 +112,10 @@ VOLUME ["/data"]
 EXPOSE 8000
 
 # shell form：${FLASHTRIP_PORT} 在容器运行时展开，能读到 docker run -e 的覆盖值
+# 用 /health/live（存活探针，不查库）：数据库短暂不可用时容器不应被判死反复重启，
+# 就绪状态由 /health/ready 交给编排系统摘流。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${FLASHTRIP_PORT}/api/v1/health" >/dev/null || exit 1
+    CMD curl -fsS "http://127.0.0.1:${FLASHTRIP_PORT}/api/v1/health/live" >/dev/null || exit 1
 
 # 保持单进程：SQLite 单写者约束，禁止 --workers > 1
 ENTRYPOINT ["/entrypoint.sh"]

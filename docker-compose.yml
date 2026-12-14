@@ -18,16 +18,17 @@
 #                         非 sqlite 连接串会被拒绝
 #   FLASHTRIP_SECRET_KEY  主密钥；留空则首次启动自动生成并持久化到 /data/config.json
 #   FLASHTRIP_ADMIN_USERNAME / FLASHTRIP_ADMIN_PASSWORD  可选：覆盖自动创建的管理员
-#   FLASHTRIP_PORT        容器内监听端口，默认 8000（宿主端口同步映射）
+#   FLASHTRIP_PORT        容器内监听端口，默认 8000
+#   FLASHTRIP_HOST_PORT   宿主端口，默认同容器端口；两者不同时（如 6781:8000）必须显式设置
 #   TZ                    时区，默认 Asia/Shanghai
 services:
   flashtrip:
     # 本地构建改为：build: { context: ., args: { NPM_REGISTRY: "" } }
     image: ghcr.io/sunny-335/flashtrip:latest
     container_name: flashtrip
-    # 容器内默认监听 8000；改端口时两处同步为同一变量即可
+    # 宿主端口与容器端口分开取值：仅改宿主机端口时只需设 FLASHTRIP_HOST_PORT
     ports:
-      - "${FLASHTRIP_PORT:-8000}:${FLASHTRIP_PORT:-8000}"
+      - "${FLASHTRIP_HOST_PORT:-8000}:${FLASHTRIP_PORT:-8000}"
     volumes:
       - flashtrip-data:/data
     environment:
@@ -35,13 +36,15 @@ services:
       FLASHTRIP_LOG_LEVEL: INFO
       FLASHTRIP_SECRET_KEY: ${FLASHTRIP_SECRET_KEY:-}
       FLASHTRIP_PORT: ${FLASHTRIP_PORT:-8000}
+      # 让设置页生成的更新命令沿用当前宿主端口
+      FLASHTRIP_HOST_PORT: ${FLASHTRIP_HOST_PORT:-8000}
       # 留空 = 默认 /data/flashtrip.db；仅支持 sqlite 连接串
       FLASHTRIP_DATABASE_URL: ${FLASHTRIP_DATABASE_URL:-}
       # 留空 = 不启用 Redis（进程内事件总线）
       FLASHTRIP_REDIS_URL: ${FLASHTRIP_REDIS_URL:-}
       FLASHTRIP_ADMIN_USERNAME: ${FLASHTRIP_ADMIN_USERNAME:-}
       FLASHTRIP_ADMIN_PASSWORD: ${FLASHTRIP_ADMIN_PASSWORD:-}
-    # 健康检查已内置于镜像（curl /api/v1/health）
+    # 健康检查已内置于镜像（存活探针 /api/v1/health/live，不查数据库）
     restart: unless-stopped
     # 注意：不 depends_on redis —— 默认零配置模式不应拉起它。
 

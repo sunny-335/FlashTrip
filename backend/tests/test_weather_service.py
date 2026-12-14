@@ -345,3 +345,22 @@ def test_save_qweather_requires_host(monkeypatch, tmp_path):
     out = ws.save_weather_config({"provider": "qweather", "qweather_host": "https://" + QW_HOST + "/"})
     assert out["qweather_host"] == QW_HOST
     assert out["provider"] == "qweather"
+
+
+def test_daily_reminder_last_sent_persists(monkeypatch, tmp_path):
+    """「上次发送日期」必须落盘：进程重启后仍能阻止当天重复发送。"""
+    store = ConfigStore(path=tmp_path / "config.json")
+    store.save({"installed": True, "weather": {"daily_reminder_enabled": True,
+                                               "daily_reminder_time": "07:30"}})
+    monkeypatch.setattr(cs, "_store", store)
+
+    assert ws.get_daily_reminder_config()["last_sent"] == ""
+
+    ws.mark_daily_reminder_sent("2026-11-23")
+
+    # 重新读盘（模拟进程重启）：标记仍在，且不影响其它开关
+    monkeypatch.setattr(cs, "_store", ConfigStore(path=tmp_path / "config.json"))
+    cfg = ws.get_daily_reminder_config()
+    assert cfg["last_sent"] == "2026-11-23"
+    assert cfg["enabled"] is True and cfg["time"] == "07:30"
+

@@ -158,7 +158,9 @@ async def upload(request: Request, file: UploadFile = File(...),
                  user: Any = Depends(require_user)):
     # trip_id 来自表单而非路径，require_permission 无法自动生效，
     # 必须显式校验行程归属，否则任意登录用户都能把文件塞进别人的行程。
-    assert_trip_permission(db, user, trip_id, "trip:read")
+    # 权限点用 moment:write 而不是 trip:read：上传是写入行为，默认只读成员
+    # 不该往他人行程里塞文件。目前唯一的调用方是「旅途瞬间」上传配图。
+    assert_trip_permission(db, user, trip_id, "moment:write")
     # 只取文件名，杜绝 ../ 路径穿越
     safe_name = Path(file.filename or "upload").name or "upload"
     data = await file.read(_MAX_SIZE + 1)

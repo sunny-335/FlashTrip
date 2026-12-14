@@ -2,7 +2,8 @@
 /**
  * 账户与安全分区：危险项解锁、主密钥轮换备份、修改登录密码。
  * 说明：PUT /settings 已移除解锁门禁，常规设置登录后即可保存；
- * 本页解锁仅用于主密钥轮换等危险操作（后端仍要求解锁）。
+ * 本页解锁仅用于主密钥轮换等危险操作（后端仍要求解锁 + owner/admin），
+ * 因此解锁与主密钥两张卡片只对管理员展示，成员只看到改密。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
@@ -10,14 +11,18 @@ import {
   Loader2, Copy, Check, Download,
 } from 'lucide-vue-next'
 import { api, ApiError } from '@/lib/api'
+import { bootstrap } from '@/router'
 import { useToastStore } from '@/stores/toast'
 import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Badge from '@/components/ui/Badge.vue'
+import { isAdminRole } from './sections'
 import PasswordStrength from './PasswordStrength.vue'
 
 const unlocked = ref(false)
+/** 实例级危险操作（解锁 / 轮换主密钥）只对 owner / admin 开放 */
+const isAdmin = ref(false)
 const unlockForm = reactive({ username: '', password: '' })
 const unlocking = ref(false)
 
@@ -133,13 +138,17 @@ async function changePassword() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  const state = await bootstrap()
+  isAdmin.value = isAdminRole(state.user?.role ?? null)
+  await load()
+})
 </script>
 
 <template>
   <div class="space-y-4">
     <!-- 危险项解锁 -->
-    <Card class="space-y-3">
+    <Card v-if="isAdmin" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground">
           <LockKeyhole class="h-4 w-4 text-primary" /> 配置解锁
@@ -160,7 +169,7 @@ onMounted(load)
     </Card>
 
     <!-- 主密钥 -->
-    <Card class="space-y-3">
+    <Card v-if="isAdmin" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="flex items-center gap-2 text-sm font-semibold text-foreground">
           <KeyRound class="h-4 w-4 text-primary" /> 主密钥

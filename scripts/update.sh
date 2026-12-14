@@ -58,7 +58,7 @@ docker rename "$NAME" "$PREV"
 echo "[update] 以新镜像重建 ${NAME}"
 if docker run -d --name "$NAME" "$@" "$IMAGE"; then
   docker rm -f "$PREV" >/dev/null 2>&1 || true
-  echo "[update] 完成；健康检查：docker exec ${NAME} sh -c 'curl -fsS http://127.0.0.1:${FLASHTRIP_PORT:-8000}/api/v1/health'"
+  echo "[update] 完成；就绪检查：docker exec ${NAME} sh -c 'curl -fsS http://127.0.0.1:${FLASHTRIP_PORT:-8000}/api/v1/health/ready'"
 else
   echo "[update] 启动失败，回滚到旧容器" >&2
   docker rm -f "$NAME" >/dev/null 2>&1 || true
