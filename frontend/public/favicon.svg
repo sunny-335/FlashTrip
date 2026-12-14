@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="瞬旅">
+  <title>瞬旅</title>
+  <defs>
+    <linearGradient id="ft-brand" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#18B6A4" />
+      <stop offset="0.55" stop-color="#0E9F8E" />
+      <stop offset="1" stop-color="#0A7D72" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#ft-brand)" />
+  <path d="M97 31 31 62 59 69z" fill="#FFFFFF" />
+  <path d="M97 31 59 69 66 97z" fill="#FFFFFF" fill-opacity="0.72" />
+</svg>

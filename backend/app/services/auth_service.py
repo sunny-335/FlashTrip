@@ -80,10 +80,13 @@ def create_user(
 
 
 def set_initial_password(db: Session, user: User, new_password: str) -> User:
-    """邀请成员首次设密：完成后清除 must_set_password。"""
+    """首次设密（含自动创建管理员）：完成后清除 must_set_password。
+
+    owner 属于管理员，必须满足四类字符的管理员口径；受邀成员沿用普通口径。
+    """
     if not user.must_set_password:
         raise AppError(ErrorCode.VALIDATION, "密码已设置，请使用修改密码接口")
-    validate_password(new_password)
+    validate_password(new_password, is_admin=(user.role == "owner"))
     user.password_hash = hash_password(new_password)
     user.must_set_password = False
     user.password_set_at = datetime.now(timezone.utc)
@@ -94,7 +97,9 @@ def set_initial_password(db: Session, user: User, new_password: str) -> User:
 def change_password(db: Session, user: User, old_password: str, new_password: str) -> User:
     if not verify_password(user.password_hash, old_password):
         raise AppError(ErrorCode.UNAUTHORIZED, "原密码错误")
-    validate_password(new_password)
+    # 与 create_user / set_initial_password 同一口径：owner 属于管理员，
+    # 改密时不得绕过四类字符要求，否则可把管理员密码降级为 2 类字符串。
+    validate_password(new_password, is_admin=(user.role == "owner"))
     user.password_hash = hash_password(new_password)
     user.password_set_at = datetime.now(timezone.utc)
     db.commit()

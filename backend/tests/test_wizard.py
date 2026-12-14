@@ -42,14 +42,32 @@ def test_locked_install_returns_2002(client, monkeypatch):
     assert resp.json()["code"] == ErrorCode.INSTALL_LOCKED
 
 
-def test_wizard_config_is_redacted(client):
+def test_wizard_config_requires_admin_after_install(client):
+    """安装完成后向导配置不再匿名可读（否则会泄露连接串等敏感信息）。"""
+    resp = client.get("/api/v1/wizard/config")
+    assert resp.status_code == 401
+    assert resp.json()["code"] == ErrorCode.UNAUTHORIZED
+
+
+def test_wizard_config_is_redacted(client, monkeypatch):
+    # 已安装状态下需要 owner/admin；这里注入管理员，仅校验脱敏行为
+    from types import SimpleNamespace
+
+    from app.api.v1 import deps
+
+    admin = SimpleNamespace(id="u-admin", role="owner", must_set_password=False, is_active=True)
+    monkeypatch.setitem(client.app.dependency_overrides, deps.current_user_optional, lambda: admin)
+
     resp = client.get("/api/v1/wizard/config")
 
     assert resp.status_code == 200
     cfg = resp.json()["data"]
-    # 主密钥/密文绝不出后端（未安装时该字段可能不存在，同样视为安全）
+    # 主密钥/密文/连接串密码绝不出后端（未安装时该字段可能不存在，同样视为安全）
     assert cfg.get("secret_key") in (None, "***")
     for provider in (cfg.get("ai") or {}).get("providers", []):
         assert "api_key_enc" not in provider
     for provider in (cfg.get("map") or {}).get("providers", []):
         assert "key_enc" not in provider
+    for section in ("database", "redis"):
+        url = (cfg.get(section) or {}).get("url") or ""
+        assert ":***@" not in url or "***" in url

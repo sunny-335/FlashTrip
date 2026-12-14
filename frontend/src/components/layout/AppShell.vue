@@ -58,7 +58,7 @@ async function logout() {
       <TripNavCenter v-if="isTrip" />
       <div v-else class="relative mx-auto grid h-full max-w-[1600px] grid-cols-[1fr_auto_1fr] items-center px-5">
         <RouterLink to="/dashboard" class="flex w-fit items-center gap-2 font-semibold tracking-tight">
-          <img src="/logo.png" alt="瞬旅" class="h-7 w-7 rounded-md" />
+          <img src="/logo.svg" alt="瞬旅" width="28" height="28" decoding="async" class="h-7 w-7 shrink-0 rounded-md" />
           <span class="text-sm">瞬旅</span>
         </RouterLink>
         <div class="absolute left-1/2 h-full -translate-x-1/2"><TopNavCenter /></div>

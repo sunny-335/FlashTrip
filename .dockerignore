@@ -23,7 +23,5 @@ backend/**/__pycache__/
 *.sqlite
 *.sqlite3
 /data/
-docs/.vitepress/cache/
-docs/.vitepress/dist/
 THIRD_PARTY_*.json
 **/.DS_Store

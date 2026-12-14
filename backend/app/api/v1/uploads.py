@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import json as _json
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,14 @@ from fastapi import APIRouter, Body, Depends, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-import json as _json
-
-from app.api.v1.deps import current_user_optional, get_db, require_permission
+from app.api.v1.deps import (
+    assert_trip_permission,
+    current_user_optional,
+    get_db,
+    has_trip_access,
+    require_admin,
+    require_user,
+)
 from app.core.config import data_dir
 from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
@@ -149,7 +155,10 @@ def _resolve_folder(db: Session, trip_id: str) -> Path:
 async def upload(request: Request, file: UploadFile = File(...),
                  trip_id: str = Form(...), kind: str = Form(default="file"),
                  db: Session = Depends(get_db),
-                 user: Any = Depends(require_permission("trip:read"))):
+                 user: Any = Depends(require_user)):
+    # trip_id 来自表单而非路径，require_permission 无法自动生效，
+    # 必须显式校验行程归属，否则任意登录用户都能把文件塞进别人的行程。
+    assert_trip_permission(db, user, trip_id, "trip:read")
     # 只取文件名，杜绝 ../ 路径穿越
     safe_name = Path(file.filename or "upload").name or "upload"
     data = await file.read(_MAX_SIZE + 1)
@@ -216,9 +225,13 @@ def download(attachment_id: str, request: Request, db: Session = Depends(get_db)
     attachment = db.get(Attachment, attachment_id)
     if attachment is None:
         raise AppError(ErrorCode.NOT_FOUND, "附件不存在")
-    # 登录用户按既有权限体系访问；未登录仅放行公开瞬间引用的图片
-    if user is None and not _public_moment_media(db, attachment_id):
-        raise AppError(ErrorCode.UNAUTHORIZED, "请先登录后再查看该附件")
+    # 公开分享页必须放行（未登录看分享，或登录用户打开他人分享链接）；
+    # 其余情况按行程归属校验，避免登录后凭附件 ID 越权枚举他人文件。
+    if not _public_moment_media(db, attachment_id):
+        if user is None:
+            raise AppError(ErrorCode.UNAUTHORIZED, "请先登录后再查看该附件")
+        if not has_trip_access(db, user, attachment.trip_id):
+            raise AppError(ErrorCode.FORBIDDEN, "无权查看该附件")
     backend = attachment.backend or "local"
     if backend != "local":
         # 对象存储模式：302 重定向到公有直链或预签名 URL，不再经后端代理文件流
@@ -235,13 +248,13 @@ def download(attachment_id: str, request: Request, db: Session = Depends(get_db)
 
 @router.get("/settings/storage")
 def get_storage_settings(request: Request,
-                         user: Any = Depends(require_permission("trip:settings"))):
+                         user: Any = Depends(require_admin)):
     """对象存储配置（脱敏：密钥字段仅返回 has_* 布尔）。"""
     return ok(storage_service.get_storage_config(), request_id=_rid(request))
 
 
 @router.put("/settings/storage")
 def put_storage_settings(request: Request, payload: dict = Body(default={}),
-                         user: Any = Depends(require_permission("trip:settings"))):
+                         user: Any = Depends(require_admin)):
     """保存存储后端与凭据：明文密钥加密落盘，留空保留旧密文。"""
     return ok(storage_service.save_storage_config(payload or {}), request_id=_rid(request))

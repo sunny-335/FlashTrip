@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
 
-from app.api.v1.deps import require_permission, require_user
+from app.api.v1.deps import require_admin, require_user
 from app.core.config_store import get_config_store
 from app.core.response import ok
 from app.services.map.credentials import (
@@ -48,14 +48,14 @@ def config(request: Request, user: Any = Depends(require_user)):
 
 
 @router.get("/map/credentials")
-def credentials_view(request: Request, user: Any = Depends(require_permission("trip:settings"))):
+def credentials_view(request: Request, user: Any = Depends(require_admin)):
     """多凭据脱敏视图：每供应商每字段只回是否已配置布尔。"""
     return ok(credential_overview(get_config_store().load()), request_id=_rid(request))
 
 
 @router.put("/map/credentials")
 def credentials_save(payload: MapCredentialsIn, request: Request,
-                     user: Any = Depends(require_permission("trip:settings"))):
+                     user: Any = Depends(require_admin)):
     """保存结构化多凭据（加密 JSON 写入现有 key_enc，不新增表/字段）。"""
     result = save_provider_credentials(get_config_store(), payload.provider_id, payload.fields)
     return ok(result, request_id=_rid(request))

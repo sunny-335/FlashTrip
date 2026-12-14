@@ -6,8 +6,12 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
+import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +24,11 @@ from app.db.session import get_engine
 
 log = get_logger(__name__)
 _FULL_KEY = "__full_config__"
+# 配置缺失时从 DB 恢复的重试间隔（秒）
+_RESTORE_RETRY_SECONDS = 30.0
+# 配置写入串行化：FastAPI 在线程池里并发处理请求，同一进程内的多个
+# save()（如同时保存 AI 与邮件设置）若共用一个临时文件会互相截断。
+_SAVE_LOCK = threading.Lock()
 
 
 def _db_engine() -> Engine | None:
@@ -46,24 +55,11 @@ def _mirror_to_db(cfg: dict[str, Any]) -> None:
                 " updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
             ))
             payload = json.dumps(cfg, ensure_ascii=False)
-            if engine.dialect.name == "sqlite":
-                conn.execute(text(
-                    "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
-                    "ON CONFLICT(key) DO UPDATE SET value_plain=excluded.value_plain, "
-                    "updated_at=CURRENT_TIMESTAMP"
-                ), {"k": _FULL_KEY, "v": payload})
-            elif engine.dialect.name == "mysql":
-                conn.execute(text(
-                    "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
-                    "ON DUPLICATE KEY UPDATE value_plain=VALUES(value_plain), "
-                    "updated_at=CURRENT_TIMESTAMP"
-                ), {"k": _FULL_KEY, "v": payload})
-            else:
-                conn.execute(text(
-                    "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
-                    "ON CONFLICT(key) DO UPDATE SET value_plain=EXCLUDED.value_plain, "
-                    "updated_at=CURRENT_TIMESTAMP"
-                ), {"k": _FULL_KEY, "v": payload})
+            conn.execute(text(
+                "INSERT INTO app_config(key, value_plain) VALUES(:k, :v) "
+                "ON CONFLICT(key) DO UPDATE SET value_plain=excluded.value_plain, "
+                "updated_at=CURRENT_TIMESTAMP"
+            ), {"k": _FULL_KEY, "v": payload})
     except Exception as exc:  # noqa: BLE001  DB 不可用不能影响 installed 判定
         log.warning("config_store.mirror_failed", error=type(exc).__name__)
 
@@ -87,40 +83,82 @@ def _restore_from_db() -> dict[str, Any] | None:
 class ConfigStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or config_path()
+        self._cache: dict[str, Any] | None = None
+        self._cache_key: tuple[int, int] | None = None
+        self._restore_next_at = 0.0
+
+    def _restore_once(self) -> dict[str, Any] | None:
+        """config.json 缺失/损坏时才尝试从 DB 恢复，且 30s 内最多一次。
+
+        未安装 / 配置丢失时每个请求都会走到这条分支，不节流就等于每请求一次失败的数据库查询。
+        """
+        now = time.monotonic()
+        if now < self._restore_next_at:
+            return None
+        self._restore_next_at = now + _RESTORE_RETRY_SECONDS
+        return _restore_from_db()
 
     def load(self) -> dict[str, Any]:
-        if self.path.exists():
-            try:
-                return json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                log.error("config_store.corrupted", error=str(exc))
-                restored = _restore_from_db()
-                if restored:
-                    self.save(restored)
-                    return restored
-                return {"installed": False, "corrupted": True}
-        restored = _restore_from_db()
-        if restored:
-            log.info("config_store.restored_from_db")
-            self.save(restored)
-            return restored
-        return {"installed": False}
+        try:
+            stat = self.path.stat()
+        except OSError:
+            restored = self._restore_once()
+            if restored:
+                log.info("config_store.restored_from_db")
+                self.save(restored)
+                return copy.deepcopy(restored)
+            return {"installed": False}
+        key = (stat.st_mtime_ns, stat.st_size)
+        if self._cache is not None and self._cache_key == key:
+            return copy.deepcopy(self._cache)
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.error("config_store.corrupted", error=str(exc))
+            restored = self._restore_once()
+            if restored:
+                self.save(restored)
+                return copy.deepcopy(restored)
+            return {"installed": False, "corrupted": True}
+        self._cache = data if isinstance(data, dict) else {}
+        self._cache_key = key
+        return copy.deepcopy(self._cache)
 
     def save(self, cfg: dict[str, Any]) -> None:
+        with _SAVE_LOCK:
+            self._save_locked(cfg)
+
+    def _save_locked(self, cfg: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".json.tmp")
+        # 唯一临时名：即使进程内有未串行化的写入（或另一实例），也不会互相覆盖半个文件
+        tmp = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex}.tmp")
         payload = json.dumps(cfg, ensure_ascii=False, indent=2)
         # 以可写句柄写入并 fsync：Windows 上以 "rb" 打开的只读句柄调用
         # os.fsync 会抛 OSError(Errno 9)；个别文件系统不支持 fsync 时
         # os.replace 本身仍是原子操作，故降级为 best-effort。
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(payload)
-            f.flush()
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except OSError:
+                    pass
+            os.replace(tmp, self.path)  # 原子
+        finally:
+            # 写入或替换失败时清掉残留临时文件，避免数据目录堆积 .tmp
             try:
-                os.fsync(f.fileno())
+                if tmp.exists():
+                    tmp.unlink()
             except OSError:
                 pass
-        os.replace(tmp, self.path)  # 原子
+        try:
+            stat = self.path.stat()
+            self._cache = copy.deepcopy(cfg)
+            self._cache_key = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            self._cache = None
+            self._cache_key = None
         _mirror_to_db(cfg)
 
     def is_installed(self) -> bool:
@@ -156,6 +194,12 @@ def get_config_store() -> ConfigStore:
     if _store is None:
         _store = ConfigStore()
     return _store
+
+
+def reset_config_store() -> None:
+    """重置进程内单例（测试切换 DATA_DIR 时使用；生产无需调用）。"""
+    global _store
+    _store = None
 
 
 def data_subdir(name: str) -> Path:

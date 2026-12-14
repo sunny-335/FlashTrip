@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import socket
 import struct
@@ -17,7 +16,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from alembic import command
@@ -28,9 +27,9 @@ from sqlalchemy.orm import Session
 
 from app import __version__
 from app.core.config import (
-    DEFAULT_SQLITE_URL,
     config_path,
     data_dir,
+    default_sqlite_url,
     get_settings,
     installed_marker_path,
     resolve_database_url,
@@ -155,30 +154,15 @@ def _cfg_providers(section: Any) -> list[dict]:
 # ---------------------------------------------------------------- 请求 DTO
 
 class DbTestIn(BaseModel):
-    """数据库连接探测请求。
-
-    兼容两种形态：
-    - 结构化字段（推荐）：dialect + host/port/username/password/database；
-    - 完整连接串 url（历史兼容，仍然支持）。
-    """
+    """SQLite 连接探测请求：url 留空时探测默认数据目录单文件。"""
 
     url: str = ""
-    dialect: str = ""
-    host: str = ""
-    port: int = 0
-    username: str = ""
-    password: str = ""
-    database: str = ""
 
 
 class RedisTestIn(BaseModel):
-    """Redis 连接探测请求：地址/端口/密码/库序号，或历史兼容的完整连接串。"""
+    """Redis 连接探测请求：只接受完整连接串，留空表示未启用。"""
 
     url: str = ""
-    host: str = ""
-    port: int = 0
-    password: str = ""
-    database: int = 0
 
 
 class AiTestIn(BaseModel):
@@ -229,25 +213,11 @@ class MapProviderIn(BaseModel):
 class InstallIn(BaseModel):
     """安装请求体。
 
-    数据库与 Redis 均可只提交结构化字段（地址/端口/用户名/密码/库名），
-    由后端拼装连接串；database_url / redis_url 仍作为兼容字段保留。
+    数据库固定为 SQLite 单文件，无需任何连接字段；Redis 可选，只提交一个连接串。
     """
 
-    database_url: str = ""
-    database_dialect: str = ""
-    # 结构化数据库字段（PostgreSQL / MySQL）
-    db_host: str = ""
-    db_port: int = 0
-    db_username: str = ""
-    db_password: str = ""
-    db_name: str = "flashtrip"
     redis_url: str = ""
     redis_enabled: bool = False
-    # 结构化 Redis 字段
-    redis_host: str = ""
-    redis_port: int = 0
-    redis_password: str = ""
-    redis_db: int = 0
     admin: AdminIn
     ai_providers: list[AiProviderIn] = Field(default_factory=list)
     map_providers: list[MapProviderIn] = Field(default_factory=list)
@@ -309,210 +279,48 @@ class UnlockIn(BaseModel):
 
 # ---------------------------------------------------------------- 连接串构造
 
-_PG_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
-_MYSQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_DEFAULT_PG_PORT = 5432
-_DEFAULT_MYSQL_PORT = 3306
-_DEFAULT_REDIS_PORT = 6379
-
-
-def build_database_url(
-    dialect: str,
-    *,
-    host: str = "",
-    port: int = 0,
-    username: str = "",
-    password: str = "",
-    database: str = "",
-) -> str:
-    """按结构化字段拼装连接串；SQLite 固定走数据目录单文件。
-
-    - SQLite：忽略其余字段，返回 sqlite:////data/flashtrip.db。
-    - PostgreSQL：缺省端口 5432；用户名/密码为空时省略对应片段。
-    - MySQL：缺省端口 3306，使用 PyMySQL；库名需为安全标识符。
-    """
-    normalized = (dialect or "").strip().lower()
-    is_mysql = normalized in {"mysql", "mysql+pymysql"}
-    if normalized not in {"postgresql", "postgres", "postgresql+psycopg"} and not is_mysql:
-        return DEFAULT_SQLITE_URL
-    host = (host or "").strip()
-    if not host:
-        raise AppError(ErrorCode.VALIDATION, "数据库地址不能为空")
-    port_num = int(port or (_DEFAULT_MYSQL_PORT if is_mysql else _DEFAULT_PG_PORT))
-    db_name = (database or "flashtrip").strip() or "flashtrip"
-    if is_mysql and not _MYSQL_IDENT_RE.fullmatch(db_name):
-        raise AppError(ErrorCode.VALIDATION, f"MySQL 数据库名不合法：{db_name}")
-    user = (username or "").strip()
-    secret = password or ""
-    auth = ""
-    if user:
-        auth = quote(user, safe="")
-        if secret:
-            auth += f":{quote(secret, safe='')}"
-        auth += "@"
-    scheme = "mysql+pymysql" if is_mysql else "postgresql"
-    return f"{scheme}://{auth}{host}:{port_num}/{db_name}"
-
-
-def build_redis_url(
-    *,
-    host: str = "",
-    port: int = 0,
-    password: str = "",
-    database: int = 0,
-) -> str:
-    """按结构化字段拼装 Redis 连接串；密码为空时省略认证片段。"""
-    host = (host or "").strip()
-    if not host:
-        return ""
-    port_num = int(port or _DEFAULT_REDIS_PORT)
-    db_index = int(database or 0)
-    auth = ""
-    if password:
-        auth = f":{quote(password, safe='')}@"
-    return f"redis://{auth}{host}:{port_num}/{db_index}"
-
-
-def _ensure_pg_database(url: str, db_name: str) -> None:
-    """连接目标库不存在时自动创建（先连 postgres 维护库执行 CREATE DATABASE）。
-
-    已存在则跳过；权限不足时抛出中文提示，绝不静默继续。
-    """
-    if not _PG_IDENT_RE.match(db_name):
-        raise AppError(ErrorCode.VALIDATION, f"数据库名不合法：{db_name}")
-    parts = urlsplit(url)
-    maintenance = urlunsplit((parts.scheme, parts.netloc, "/postgres", parts.query, parts.fragment))
-    try:
-        engine = create_engine(
-            maintenance, connect_args={"connect_timeout": 5}, pool_pre_ping=True,
-            isolation_level="AUTOCOMMIT",
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.warning("wizard.pg_engine_failed", error=type(exc).__name__)
-        return
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            exists = conn.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": db_name}
-            ).scalar()
-            if not exists:
-                conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-    except Exception as exc:  # noqa: BLE001  异常消息可能含连接串，只记录类型
-        log.warning("wizard.pg_ensure_database_failed", error=type(exc).__name__)
-        raise AppError(
-            ErrorCode.DB_CONNECT_FAILED,
-            f"无法创建数据库 {db_name}：请确认账号具备建库权限（{type(exc).__name__}）",
-        ) from exc
-    finally:
-        engine.dispose()
-
-
-def _ensure_mysql_database(url: str, db_name: str) -> None:
-    """连接 MySQL 维护连接并创建 utf8mb4 目标库；库名只允许安全标识符。"""
-    if not _MYSQL_IDENT_RE.fullmatch(db_name):
-        raise AppError(ErrorCode.VALIDATION, f"MySQL 数据库名不合法：{db_name}")
-    parts = urlsplit(url)
-    maintenance = urlunsplit((parts.scheme, parts.netloc, "", parts.query, parts.fragment))
-    engine = None
-    try:
-        engine = create_engine(
-            maintenance, connect_args={"connect_timeout": 5}, pool_pre_ping=True,
-            isolation_level="AUTOCOMMIT",
-        )
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-            exists = conn.execute(
-                text("SELECT 1 FROM information_schema.schemata WHERE schema_name = :n"),
-                {"n": db_name},
-            ).scalar()
-            if not exists:
-                conn.execute(text(
-                    f"CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-                ))
-    except Exception as exc:  # noqa: BLE001  异常消息可能含连接串，只记录类型
-        log.warning("wizard.mysql_ensure_database_failed", error=type(exc).__name__)
-        raise AppError(
-            ErrorCode.DB_CONNECT_FAILED,
-            f"无法创建 MySQL 数据库 {db_name}：请确认连接信息与建库权限（{type(exc).__name__}）",
-        ) from exc
-    finally:
-        if engine is not None:
-            engine.dispose()
-
-
 # ---------------------------------------------------------------- 连通性探测
 
 def test_database(payload: DbTestIn) -> dict:
-    """SELECT 1 + 取版本，3s 超时；失败 DB_CONNECT_FAILED。
+    """SQLite 连通性探测：SELECT 1 + 取版本，3s 超时；失败 DB_CONNECT_FAILED。
 
-    PostgreSQL / MySQL 场景下会先确保目标库存在（不存在则自动创建），再连目标库校验。
+    url 留空时探测默认数据目录单文件（首次安装即可验证数据卷可写）。
     """
-    url = (payload.url or "").strip()
-    if url.startswith("mysql://"):
-        url = "mysql+pymysql://" + url.removeprefix("mysql://")
-    db_name = (payload.database or "").strip()
-    if not url:
-        url = build_database_url(
-            payload.dialect or "sqlite",
-            host=payload.host,
-            port=payload.port,
-            username=payload.username,
-            password=payload.password,
-            database=db_name,
+    url = (payload.url or "").strip() or default_sqlite_url()
+    if not url.startswith("sqlite"):
+        raise AppError(
+            ErrorCode.VALIDATION,
+            "FlashTrip 仅支持 SQLite 数据库，已移除 MySQL / PostgreSQL 支持",
         )
-    if not url:
-        raise AppError(ErrorCode.DB_CONNECT_FAILED, "数据库连接串为空")
-    effective_host = (payload.host or "").strip() or (urlsplit(url).hostname or "")
-    if url.startswith("postgres") and db_name:
-        _ensure_pg_database(url, db_name)
-    elif url.startswith("mysql"):
-        db_name = db_name or urlsplit(url).path.lstrip("/")
-        if not db_name:
-            raise AppError(ErrorCode.VALIDATION, "MySQL 连接串必须包含数据库名")
-        _ensure_mysql_database(url, db_name)
-    kwargs: dict[str, Any] = {"pool_pre_ping": True}
-    if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"timeout": 3}
-    elif url.startswith(("postgres", "mysql")):
-        kwargs["connect_args"] = {"connect_timeout": 3}
     engine = None
     try:
-        engine = create_engine(url, **kwargs)
+        engine = create_engine(url, connect_args={"timeout": 3}, pool_pre_ping=True)
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-            dialect = conn.dialect.name
-            if dialect == "sqlite":
-                version = conn.execute(text("SELECT sqlite_version()")).scalar()
-            elif dialect.startswith(("postgres", "mysql")):
-                version = conn.execute(text("SELECT version()")).scalar()
-            else:
-                version = ""
-        return {"ok": True, "dialect": dialect, "version": str(version or "")}
-    except Exception as exc:  # noqa: BLE001  错误消息可能含连接串，只记录类型
+            version = conn.execute(text("SELECT sqlite_version()")).scalar()
+        return {"ok": True, "dialect": "sqlite", "version": str(version or "")}
+    except Exception as exc:  # noqa: BLE001  错误消息可能含路径，只记录类型
         log.warning("wizard.db_test_failed", error=type(exc).__name__)
-        msg = f"数据库连接失败：{type(exc).__name__}"
-        hint = _loopback_hint(effective_host)
-        if hint:
-            msg += "。" + hint
-        raise AppError(ErrorCode.DB_CONNECT_FAILED, msg) from exc
+        raise AppError(
+            ErrorCode.DB_CONNECT_FAILED,
+            f"SQLite 数据库不可用：{type(exc).__name__}（请确认数据目录可写）",
+        ) from exc
     finally:
         if engine is not None:
             engine.dispose()
 
 
 def test_redis(payload: RedisTestIn) -> dict:
+    """Redis 连通性探测：只接受完整连接串；留空表示不启用。"""
     url = (payload.url or "").strip()
     if not url:
-        url = build_redis_url(
-            host=payload.host,
-            port=payload.port,
-            password=payload.password,
-            database=payload.database,
-        )
-    if not url:
         return {"ok": True, "enabled": False, "message": "未配置 Redis（可跳过）"}
-    effective_host = (payload.host or "").strip() or (urlsplit(url).hostname or "")
+    if not url.startswith(("redis://", "rediss://", "unix://")):
+        raise AppError(
+            ErrorCode.VALIDATION,
+            "Redis 连接串格式不正确，应形如 redis://[username][:password@]host[:port][/db]",
+        )
+    effective_host = urlsplit(url).hostname or ""
     try:
         import redis
 
@@ -608,7 +416,7 @@ def wizard_status() -> dict:
     installed = store.is_installed()
     unlocked = store.is_unlocked()
     step_defs = (
-        ("database", "数据库"),
+        ("database", "数据库 / 缓存"),
         ("admin", "管理员"),
         ("ai", "AI 供应商"),
         ("map", "地图"),
@@ -624,6 +432,26 @@ def wizard_status() -> dict:
     }
 
 
+def _mask_url_credentials(value: str) -> str:
+    """把连接串里的密码替换为 ***；无凭据的连接串原样返回。
+
+    database.url / redis.url 会原样写进 config.json 并出现在脱敏配置里，
+    若不处理，任何能读到该视图的人都能拿到数据库/Redis 密码。
+    """
+    if not value:
+        return value
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return "***"
+    if not parts.netloc or "@" not in parts.netloc:
+        return value
+    userinfo, _, host = parts.netloc.rpartition("@")
+    user = userinfo.split(":", 1)[0]
+    netloc = f"{user}:***@{host}" if ":" in userinfo else f"{user}@{host}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
 def read_config_sanitized() -> dict:
     """脱敏配置：主密钥打码、所有密钥字段替换为布尔标记，密文/明文绝不出后端。
 
@@ -632,6 +460,11 @@ def read_config_sanitized() -> dict:
     cfg = deepcopy(get_config_store().load())
     if "secret_key" in cfg:
         cfg["secret_key"] = "***"
+    # 连接串内嵌密码：同样属于敏感信息，必须打码后再返回
+    for section, key in (("database", "url"), ("redis", "url")):
+        block = cfg.get(section)
+        if isinstance(block, dict) and block.get(key):
+            block[key] = _mask_url_credentials(str(block[key]))
     ai_section = cfg.get("ai")
     ai_providers = _cfg_providers(ai_section)
     for provider in ai_providers:
@@ -667,68 +500,16 @@ def read_config_sanitized() -> dict:
 
 # ---------------------------------------------------------------- 配置构造 / DB 同步
 
-def _dialect(url: str) -> str:
-    head = url.split(":", 1)[0].lower()
-    if head == "sqlite":
-        return "sqlite"
-    if head.startswith("mysql"):
-        return "mysql"
-    if head.startswith("postgres"):
-        return "postgresql"
-    return head
-
-
-def _resolved_database_url(payload: InstallIn) -> tuple[str, str]:
-    """返回 (连接串, 方言)；结构化字段优先，也支持直接提交完整 URL。"""
-    dialect = (payload.database_dialect or "").strip().lower()
-    if dialect.startswith("mysql"):
-        dialect = "mysql"
-    elif dialect.startswith("postgres"):
-        dialect = "postgresql"
-    raw_url = (payload.database_url or "").strip()
-    structured = bool(payload.db_host.strip()) or (dialect in {"postgresql", "mysql"} and not raw_url)
-    if structured:
-        if not dialect:
-            dialect = "postgresql"
-        url = build_database_url(
-            dialect,
-            host=payload.db_host,
-            port=payload.db_port,
-            username=payload.db_username,
-            password=payload.db_password,
-            database=payload.db_name,
-        )
-        return url, dialect
-    if raw_url:
-        if raw_url.startswith("mysql://"):
-            raw_url = "mysql+pymysql://" + raw_url.removeprefix("mysql://")
-        return raw_url, (dialect or _dialect(raw_url))
-    return DEFAULT_SQLITE_URL, "sqlite"
-
-
-def _resolved_redis_url(payload: InstallIn) -> str:
-    """返回 Redis 连接串；结构化字段优先，回退到提交的 url。"""
-    if payload.redis_host.strip():
-        return build_redis_url(
-            host=payload.redis_host,
-            port=payload.redis_port,
-            password=payload.redis_password,
-            database=payload.redis_db,
-        )
-    return (payload.redis_url or "").strip()
-
-
 def _base_config(payload: InstallIn, secret_key: str) -> dict:
-    db_url, db_dialect = _resolved_database_url(payload)
-    redis_url = _resolved_redis_url(payload)
+    redis_url = (payload.redis_url or "").strip()
     return {
         "installed": False,
         "installed_at": "",
         "version": __version__,
         "secret_key": secret_key,
         "database": {
-            "url": db_url,
-            "dialect": db_dialect,
+            "url": default_sqlite_url(),
+            "dialect": "sqlite",
         },
         "redis": {"url": redis_url, "enabled": bool(payload.redis_enabled and redis_url)},
         "ai": {"providers": []},
@@ -920,15 +701,7 @@ def _alembic_config() -> AlembicConfig:
 
 
 def _validate_install(payload: InstallIn) -> None:
-    """逐项校验向导输入；真实连通性只探测 DB（AI/地图/Redis 由独立 test-* 端点先行验证）。"""
-    db_url, db_dialect = _resolved_database_url(payload)
-    if not db_url.strip():
-        raise AppError(ErrorCode.VALIDATION, "数据库连接信息不完整")
-    if db_dialect in {"postgresql", "mysql"} and (payload.db_host.strip() or not payload.database_url.strip()):
-        if not payload.db_host.strip():
-            raise AppError(ErrorCode.VALIDATION, "数据库地址不能为空")
-        if not payload.db_username.strip():
-            raise AppError(ErrorCode.VALIDATION, "数据库用户名不能为空")
+    """逐项校验向导输入；数据库固定 SQLite，真实连通性只探测它。"""
     if not payload.admin.username.strip():
         raise AppError(ErrorCode.VALIDATION, "管理员账号不能为空")
     # 管理员密码：8-32 位、四类字符齐全、禁连续串（与普通用户口径不同）
@@ -971,12 +744,8 @@ def _validate_install(payload: InstallIn) -> None:
             ErrorCode.VALIDATION,
             f"地图供应商 {payload.map_default_provider_id} 需要配置 token/key；连通性探测可以跳过，但安装必须配置密钥",
         )
-    # 探测真实连通性；PostgreSQL / MySQL 目标库不存在时在此自动创建
-    test_database(DbTestIn(
-        url=db_url,
-        dialect=db_dialect,
-        database=payload.db_name if db_dialect in {"postgresql", "mysql"} and payload.db_host.strip() else "",
-    ))
+    # 探测真实连通性（SQLite 数据目录可写、单文件可打开）
+    test_database(DbTestIn(url=default_sqlite_url()))
 
 
 def _rollback_install(alembic_cfg: AlembicConfig | None, original_raw: str | None, had_marker: bool) -> None:
@@ -1285,11 +1054,7 @@ def doctor() -> dict:
     url = resolve_database_url()
     if not url:
         return result
-    engine = create_engine(
-        url,
-        connect_args={"timeout": 3} if url.startswith("sqlite") else {},
-        pool_pre_ping=True,
-    )
+    engine = create_engine(url, connect_args={"timeout": 3}, pool_pre_ping=True)
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))

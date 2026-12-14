@@ -1,17 +1,18 @@
 <script setup lang="ts">
 /**
- * 登录页（standalone）：成功后按 ?next 跳转；
- * 邀请成员 must_set_password=true 时在本页切换为「首次设置密码」流程
- * （调用 /auth/set-password，完成后换发正式业务令牌）。
- * 密码强度组件仅用于首次设密场景，登录表单保持原逻辑。
+ * 登录页（standalone）：成功后按 ?next 跳转。
+ * 自动创建的管理员或受邀成员 must_set_password=true 时，首次登录强制弹出
+ * 不可关闭的改密弹窗（cookie 会话仍在，刷新后依旧弹出），完成后换发正式业务令牌。
  */
-import { computed, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { KeyRound, Loader2 } from 'lucide-vue-next'
 import { ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
+import Dialog from '@/components/ui/Dialog.vue'
 import Input from '@/components/ui/Input.vue'
 import PasswordStrength from '@/components/settings/PasswordStrength.vue'
+import { bootstrap, clearBootstrapCache } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 
 interface StrengthInfo { valid: boolean; hints: string[] }
@@ -20,19 +21,19 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const mode = ref<'login' | 'password'>('login')
 const username = ref('')
 const password = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 const strength = ref<StrengthInfo | null>(null)
 const error = ref('')
+const resetError = ref('')
 const loading = ref(false)
+const resetting = ref(false)
+const resetOpen = ref(false)
 
-const title = computed(() => (mode.value === 'login' ? '登录瞬旅' : '设置密码'))
-const subtitle = computed(() =>
-  mode.value === 'login' ? '使用安装时创建的管理员账号登录' : '你是受邀成员，请先设置密码以激活账号',
-)
+const title = '登录瞬旅'
+const subtitle = '使用部署日志中给出的管理员账号登录'
 
 function messageOf(e: unknown): string {
   return e instanceof ApiError ? e.message : (e as Error)?.message || '操作失败，请重试'
@@ -44,6 +45,16 @@ function goNext() {
   void router.replace(target)
 }
 
+onMounted(async () => {
+  // 已登录但需改密：直接弹出强制改密弹窗（刷新或直接访问登录页都不会绕过）
+  try {
+    const state = await bootstrap()
+    if (state.passwordResetRequired) resetOpen.value = true
+  } catch {
+    // 引导失败不阻断登录表单
+  }
+})
+
 async function onLogin() {
   if (!username.value.trim() || !password.value) {
     error.value = '请输入用户名和密码'
@@ -54,7 +65,7 @@ async function onLogin() {
   try {
     const u = await auth.login(username.value.trim(), password.value)
     if (u.must_set_password) {
-      mode.value = 'password'
+      resetOpen.value = true
       return
     }
     goNext()
@@ -67,29 +78,32 @@ async function onLogin() {
 
 async function onSetPassword() {
   if (newPassword.value.length < 8 || newPassword.value.length > 32) {
-    error.value = '密码长度需为 8–32 位'
+    resetError.value = '密码长度需为 8–32 位'
     return
   }
   if (newPassword.value !== confirmPassword.value) {
-    error.value = '两次输入的密码不一致'
+    resetError.value = '两次输入的密码不一致'
     return
   }
   if (strength.value && !strength.value.valid) {
-    error.value = '密码强度未达到要求：' + (strength.value.hints?.join('；') || '请增加字符种类并避免连续或重复字符')
+    resetError.value = '密码强度未达到要求：' + (strength.value.hints?.join('；') || '请增加字符种类并避免连续或重复字符')
     return
   }
-  loading.value = true
-  error.value = ''
+  resetting.value = true
+  resetError.value = ''
   try {
     await auth.setPassword(newPassword.value)
+    clearBootstrapCache()
+    resetOpen.value = false
     goNext()
   } catch (e) {
-    error.value = messageOf(e)
+    resetError.value = messageOf(e)
   } finally {
-    loading.value = false
+    resetting.value = false
   }
 }
 </script>
+
 
 <template>
   <div class="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10 text-foreground">
@@ -138,7 +152,7 @@ async function onSetPassword() {
           </div>
           <p class="mb-5 text-xs text-muted-foreground">{{ subtitle }}</p>
 
-          <form v-if="mode === 'login'" class="space-y-3.5" @submit.prevent="onLogin">
+          <form class="space-y-3.5" @submit.prevent="onLogin">
             <div class="space-y-1.5">
               <label class="text-xs font-medium">用户名</label>
               <Input v-model="username" placeholder="请输入用户名" autocomplete="username" />
@@ -153,35 +167,45 @@ async function onSetPassword() {
             </Button>
           </form>
 
-          <!-- 首次设密：集成密码强度组件，统一 8–32 位规则提示 -->
-          <form v-else class="space-y-3.5" @submit.prevent="onSetPassword">
-            <div class="rounded-xl border border-border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground">
-              受邀账号需设置密码后才能获得业务访问令牌。密码长度 8–32 位，经安全算法哈希后存储。
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-medium">新密码</label>
-              <Input v-model="newPassword" type="password" placeholder="8–32 位" autocomplete="new-password" />
-            </div>
-            <div class="space-y-1.5">
-              <label class="text-xs font-medium">确认新密码</label>
-              <Input v-model="confirmPassword" type="password" placeholder="再次输入" autocomplete="new-password" />
-            </div>
-            <PasswordStrength :password="newPassword" @change="(s) => strength = s" />
-            <p class="text-[11px] leading-relaxed text-muted-foreground">
-              建议包含大小写字母、数字与特殊字符，避免连续或重复字符。
-            </p>
-            <Button type="submit" class="w-full" :disabled="loading">
-              <Loader2 v-if="loading" class="h-3.5 w-3.5 animate-spin" />
-              {{ loading ? '设置中…' : '设置密码并进入' }}
-            </Button>
-          </form>
-
           <div v-if="error" class="mt-4 rounded-xl border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">
             {{ error }}
           </div>
         </div>
-        <p class="mt-4 text-center text-[11px] text-muted-foreground">登录状态由浏览器安全会话保存，退出请点顶部导航的退出按钮。</p>
+        <p class="mt-4 text-center text-[11px] text-muted-foreground">
+          首次登录会强制修改初始密码；登录状态由浏览器安全会话保存。
+        </p>
       </div>
     </div>
+
+    <!-- 强制改密弹窗：不可关闭，避免绕过首次改密 -->
+    <Dialog
+      v-model="resetOpen"
+      :closable="false"
+      title="首次登录·请修改初始密码"
+      description="为保障账号安全，必须修改部署日志中给出的初始密码后才能进入应用。"
+      width="max-w-md"
+    >
+      <form class="space-y-3.5" @submit.prevent="onSetPassword">
+        <div class="space-y-1.5">
+          <label class="text-xs font-medium">新密码</label>
+          <Input v-model="newPassword" type="password" placeholder="8–32 位" autocomplete="new-password" />
+        </div>
+        <div class="space-y-1.5">
+          <label class="text-xs font-medium">确认新密码</label>
+          <Input v-model="confirmPassword" type="password" placeholder="再次输入" autocomplete="new-password" />
+        </div>
+        <PasswordStrength :password="newPassword" is-admin @change="(s) => strength = s" />
+        <p class="text-[11px] leading-relaxed text-muted-foreground">
+          建议包含大小写字母、数字与特殊字符，避免连续或重复字符。
+        </p>
+        <div v-if="resetError" class="rounded-xl border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">
+          {{ resetError }}
+        </div>
+        <Button type="submit" class="w-full" :disabled="resetting">
+          <Loader2 v-if="resetting" class="h-3.5 w-3.5 animate-spin" />
+          {{ resetting ? '设置中…' : '设置密码并进入' }}
+        </Button>
+      </form>
+    </Dialog>
   </div>
 </template>

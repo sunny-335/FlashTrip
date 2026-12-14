@@ -8,7 +8,7 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, ChevronLeft, ChevronRight, Loader2 } from 'lucide-vue-next'
 import { ApiError } from '@/lib/api'
-import { clearStatusCache } from '@/router'
+import { clearBootstrapCache } from '@/router'
 import Button from '@/components/ui/Button.vue'
 import {
   buildPayload, createInstallForm, createWizardProbe, generateSecretKey, MAP_PRESETS,
@@ -28,7 +28,7 @@ const router = useRouter()
 // 步骤条用短名，避免七个标签在窄宽度下互相挤压成「人工…」；
 // title 是完整步骤名，用于步骤条悬浮提示与页面标题。
 const steps = [
-  { key: 'database', label: '数据库', title: '数据库' },
+  { key: 'database', label: '数据库', title: '数据库 / 缓存' },
   { key: 'admin', label: '管理员', title: '管理员' },
   { key: 'ai', label: 'AI', title: '人工智能' },
   { key: 'map', label: '地图', title: '地图' },
@@ -74,7 +74,7 @@ const mapKeyValid = computed(() => !mapNeedsKey.value || Boolean(mapProvider.val
 /** 每步可继续条件：连通性允许跳过，但供应商必需密钥仍须填写。 */
 const canNext = computed(() => {
   switch (step.value) {
-    case 0: return probe.db.ok && (!form.redis_host.trim() || probe.redis.ok)
+    case 0: return probe.db.ok && (!form.redis_url.trim() || probe.redis.ok)
     case 1: return adminValid.value
     case 2: return aiValid.value
     case 3: return mapKeyValid.value && (probe.map.ok || probe.map.skipped)
@@ -149,7 +149,7 @@ async function submit() {
     const res = await cfg.install(buildPayload(form, probe))
     if (res.need_backup_secret && res.secret_key) backupIfNeeded(res.secret_key)
     installed.value = true
-    clearStatusCache()
+    clearBootstrapCache()
     await router.push('/login')
   } catch (e) {
     installError.value = e instanceof ApiError ? e.message : (e as Error).message

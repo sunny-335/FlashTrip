@@ -1,3 +1,5 @@
+import { markOffline, markOnline } from './network'
+
 /** 统一 API 客户端：解包 {code,data,message,request_id}，支持 SSE 流式。 */
 export interface ApiEnvelope<T> {
   code: number
@@ -82,8 +84,12 @@ export async function request<T = unknown>(
   try {
     resp = await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'same-origin' })
   } catch (err) {
+    markOffline()
     throw new ApiError(5000, toChineseError(err).message)
   }
+  // Service Worker 的离线兜底 / 缓存回放会带上标记头，用于展示「离线」提示
+  if (resp.headers.get('X-Flashtrip-Offline') === '1') markOffline()
+  else if (resp.headers.get('X-Flashtrip-Cache') !== 'hit') markOnline()
   // 非 2xx：读取响应体 JSON 的 message，携错误码与中文文案抛出
   if (!resp.ok) {
     const e = await readError(resp)
@@ -140,6 +146,7 @@ export function postSSE(path: string, body: unknown, handlers: SSEHandlers): Abo
           signal: controller.signal,
         })
       } catch (err) {
+        markOffline()
         throw toChineseError(err)
       }
       // 关键修复：非 2xx 时读取响应体 JSON 的 message，透出中文错误，不再吞掉响应体

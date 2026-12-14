@@ -62,6 +62,24 @@ def test_build_commands_includes_key_when_from_env(monkeypatch):
     assert '-e FLASHTRIP_SECRET_KEY="s3cr3t"' in commands
 
 
+def test_build_commands_keeps_configured_timezone(monkeypatch):
+    """更新命令不得写死时区：以 -e TZ=Europe/Berlin 部署的实例不能被改回上海。"""
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    monkeypatch.setattr(update_service, "get_settings", lambda: _fake_settings())
+
+    commands = update_service.build_commands("0.2.0")
+
+    assert "-e TZ=Europe/Berlin" in commands
+    assert "Asia/Shanghai" not in commands
+
+
+def test_build_commands_falls_back_to_default_timezone(monkeypatch):
+    monkeypatch.delenv("TZ", raising=False)
+    monkeypatch.setattr(update_service, "get_settings", lambda: _fake_settings(TZ=""))
+
+    assert "-e TZ=Asia/Shanghai" in update_service.build_commands("0.2.0")
+
+
 def test_check_update_reports_newer_version(monkeypatch):
     monkeypatch.setattr(update_service, "get_settings", lambda: _fake_settings())
     monkeypatch.setattr(update_service, "_from_github", lambda repo: "9.9.9")

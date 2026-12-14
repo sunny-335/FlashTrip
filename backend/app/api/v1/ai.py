@@ -24,7 +24,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_db, require_permission, require_user
+from app.api.v1.deps import get_db, require_admin, require_permission, require_user
 from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.response import ok
@@ -465,7 +465,7 @@ def get_tools(request: Request, user: Any = Depends(require_user)):
 
 @router.put("/ai/tools/config")
 def put_tools_config(request: Request, payload: dict = Body(default={}),
-                     user: Any = Depends(require_permission("ai:use"))):
+                     user: Any = Depends(require_admin)):
     return ok(ToolRegistry.set_config(payload), request_id=_rid(request))
 
 

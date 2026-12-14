@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from datetime import UTC, datetime
@@ -115,6 +116,11 @@ def build_commands(version: str) -> str:
     settings = get_settings()
     port = settings.PORT or 8000
     image_ref = f"{settings.IMAGE}:{version}" if version else settings.IMAGE
+    # 沿用当前容器实际生效的时区：写死 Asia/Shanghai 会让以 -e TZ=... 部署的实例
+    # 在更新后悄悄改回上海时区（定时提醒/日报时间全部偏移）。
+    timezone = (
+        os.environ.get("TZ") or getattr(settings, "TZ", "") or "Asia/Shanghai"
+    ).strip() or "Asia/Shanghai"
     lines = [
         "docker stop flashtrip",
         "",
@@ -123,7 +129,7 @@ def build_commands(version: str) -> str:
         "docker run -d --name flashtrip \\",
         f"  -p {port}:{port} \\",
         "  -v flashtrip-data:/data \\",
-        "  -e TZ=Asia/Shanghai \\",
+        f"  -e TZ={timezone} \\",
     ]
     if settings.SECRET_KEY:
         lines.append(f'  -e FLASHTRIP_SECRET_KEY="{settings.SECRET_KEY}" \\')

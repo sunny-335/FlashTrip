@@ -16,6 +16,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -30,6 +31,11 @@ log = get_logger(__name__)
 
 _ASSET_CACHE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
 _INDEX_CACHE_HEADERS = {"Cache-Control": "no-cache"}
+# 根目录下的图标 / 清单等无哈希文件名：给一天缓存，避免每次冷加载重新下载
+_ROOT_STATIC_CACHE_HEADERS = {"Cache-Control": "public, max-age=86400"}
+_MANIFEST_CACHE_HEADERS = {"Cache-Control": "public, max-age=3600"}
+# Service Worker 必须每次校验，否则更新后仍跑旧缓存
+_SW_CACHE_HEADERS = {"Cache-Control": "no-cache"}
 
 
 class _HashedStaticFiles(StaticFiles):
@@ -41,6 +47,7 @@ class _HashedStaticFiles(StaticFiles):
 
 
 _PUBLIC_API_PREFIXES = (
+    "/api/v1/bootstrap",                 # 首屏引导（安装状态 + 登录态），未安装也要能探测
     "/api/v1/wizard",
     "/api/v1/health",
     "/api/v1/invites/",
@@ -58,6 +65,10 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.LOG_LEVEL)
     app = FastAPI(title="FlashTrip API", version=settings.VERSION, docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+    # 文本类响应统一压缩（JS/CSS/JSON 通常可降到 1/3 以下）。
+    # Starlette 默认排除 image/* 与 text/event-stream，因此图片与 SSE 流式响应不受影响。
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -81,6 +92,25 @@ def create_app() -> FastAPI:
         return response
 
     register_exception_handlers(app)
+
+    @app.on_event("startup")
+    def _auto_bootstrap() -> None:
+        """部署即用：首次启动自动生成主密钥、创建管理员并标记安装完成。
+
+        已安装时走快速路径（只读 config.json，不查库、不打印凭据）。
+        任何异常都不得阻断应用启动；此时接口会以 2001 提示尚未安装。
+        """
+        try:
+            from app.services import bootstrap_service
+
+            result = bootstrap_service.ensure_bootstrap()
+            log.info(
+                "bootstrap.checked",
+                created=bool(result.get("created")),
+                install_id=result.get("install_id", ""),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.error("bootstrap.failed", error=type(exc).__name__)
 
     @app.on_event("startup")
     def _start_backup_scheduler() -> None:
@@ -128,7 +158,15 @@ def create_app() -> FastAPI:
             )
         target = static / full_path
         if full_path and target.is_file() and static.resolve() in target.resolve().parents:
-            headers = _INDEX_CACHE_HEADERS if target.resolve() == index.resolve() else None
+            if target.resolve() == index.resolve():
+                headers = _INDEX_CACHE_HEADERS
+            elif target.name == "sw.js":
+                headers = _SW_CACHE_HEADERS
+            elif target.name == "manifest.webmanifest":
+                headers = _MANIFEST_CACHE_HEADERS
+            else:
+                # logo.svg / favicon.* / apple-touch-icon.png 等根目录图标
+                headers = _ROOT_STATIC_CACHE_HEADERS
             return FileResponse(target, headers=headers)
         return FileResponse(index, headers=_INDEX_CACHE_HEADERS)
 

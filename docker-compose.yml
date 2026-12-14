@@ -1,19 +1,25 @@
-# 瞬旅 FlashTrip compose 用法：
-#   默认（单镜像 + SQLite + 文档站）：docker compose up -d
-#   完整栈（PostgreSQL + Redis）：    docker compose --profile full up -d
+# 瞬旅 FlashTrip compose 用法（默认 SQLite 零配置）：
+#   docker compose up -d
 #
-# 完整栈示例（应用连接串通过环境变量注入，也可以写进同目录 .env）：
-#   FLASHTRIP_DATABASE_URL="postgresql+psycopg://flashtrip:flashtrip@postgres:5432/flashtrip" \
-#   FLASHTRIP_REDIS_URL="redis://redis:6379/0" \
-#   docker compose --profile full up -d
+# 数据库固定为 SQLite（数据卷内单文件），镜像不捆绑也不连接外部数据库；
+# Redis 为可选缓存 / 事件总线，需要时用 profile 单独拉起：
+#   # 启用容器内 Redis，并把应用指向它
+#   echo 'FLASHTRIP_REDIS_URL=redis://redis:6379/0' >> .env
+#   docker compose --profile redis up -d
 #
-# 可用变量（均可用 .env 或命令行注入）：
-#   FLASHTRIP_SECRET_KEY  主密钥（首次生成后必须长期保存，更新沿用）
+#   # 连接外部 Redis（不启用 profile，只注入一个连接串）
+#   echo 'FLASHTRIP_REDIS_URL=redis://:密码@redis.example.com:6379/0' >> .env
+#   docker compose up -d
+#
+# 可用变量（均可用同目录 .env 或命令行注入）：
+#   FLASHTRIP_REDIS_URL   可选；唯一 Redis 配置项，形如
+#                         redis://[username][:password@]host[:port][/db]
+#   FLASHTRIP_DATABASE_URL 可选；仅用于覆盖 SQLite 文件位置（如 sqlite:////data/custom.db），
+#                         非 sqlite 连接串会被拒绝
+#   FLASHTRIP_SECRET_KEY  主密钥；留空则首次启动自动生成并持久化到 /data/config.json
+#   FLASHTRIP_ADMIN_USERNAME / FLASHTRIP_ADMIN_PASSWORD  可选：覆盖自动创建的管理员
 #   FLASHTRIP_PORT        容器内监听端口，默认 8000（宿主端口同步映射）
 #   TZ                    时区，默认 Asia/Shanghai
-#   POSTGRES_PASSWORD     完整栈 PostgreSQL 密码，默认 flashtrip（仅 full profile）
-#
-# 文档站随镜像发布：http://<主机>:<端口>/FlashTrip/
 services:
   flashtrip:
     # 本地构建改为：build: { context: ., args: { NPM_REGISTRY: "" } }
@@ -27,38 +33,21 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       FLASHTRIP_LOG_LEVEL: INFO
-      # 留空 = SQLite（默认）；完整栈时注入 postgresql+psycopg://… 连接串
       FLASHTRIP_SECRET_KEY: ${FLASHTRIP_SECRET_KEY:-}
       FLASHTRIP_PORT: ${FLASHTRIP_PORT:-8000}
+      # 留空 = 默认 /data/flashtrip.db；仅支持 sqlite 连接串
       FLASHTRIP_DATABASE_URL: ${FLASHTRIP_DATABASE_URL:-}
+      # 留空 = 不启用 Redis（进程内事件总线）
       FLASHTRIP_REDIS_URL: ${FLASHTRIP_REDIS_URL:-}
+      FLASHTRIP_ADMIN_USERNAME: ${FLASHTRIP_ADMIN_USERNAME:-}
+      FLASHTRIP_ADMIN_PASSWORD: ${FLASHTRIP_ADMIN_PASSWORD:-}
     # 健康检查已内置于镜像（curl /api/v1/health）
     restart: unless-stopped
-    # 注意：不 depends_on postgres/redis —— 默认 SQLite 模式不应拉起它们；
-    # 完整栈首启若与数据库竞争，restart 策略会自动重试直至迁移成功。
+    # 注意：不 depends_on redis —— 默认零配置模式不应拉起它。
 
-  # -------- 以下仅在 --profile full 时启动 --------
-  postgres:
-    profiles: ["full"]
-    image: postgres:17-alpine
-    container_name: flashtrip-postgres
-    environment:
-      POSTGRES_USER: flashtrip
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashtrip}
-      POSTGRES_DB: flashtrip
-      TZ: ${TZ:-Asia/Shanghai}
-    volumes:
-      - flashtrip-pg:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U flashtrip -d flashtrip"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    restart: unless-stopped
-
+  # -------- Redis（profile: redis，可选）--------
   redis:
-    profiles: ["full"]
+    profiles: ["redis"]
     image: redis:7-alpine
     container_name: flashtrip-redis
     volumes:
@@ -73,5 +62,4 @@ services:
 
 volumes:
   flashtrip-data:
-  flashtrip-pg:
   flashtrip-redis:

@@ -1,4 +1,7 @@
-"""数据库引擎与会话：SQLite WAL + busy_timeout，支持向导切换 DB 后运行时重建。"""
+"""数据库引擎与会话：SQLite WAL + busy_timeout，支持运行时重建（安装 / 重置后）。
+
+数据库固定为 SQLite（单文件、单写者），MySQL / PostgreSQL 支持已移除。
+"""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -21,11 +24,6 @@ def _build_engine(url: str) -> Engine:
     kwargs: dict = {"pool_pre_ping": True, "future": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 5}
-    elif url.startswith("mysql"):
-        # 避免 MySQL wait_timeout 后连接失效，并限制建连及连接池获取的等待时间。
-        kwargs["pool_recycle"] = 3600
-        kwargs["pool_timeout"] = 30
-        kwargs["connect_args"] = {"connect_timeout": 5}
     engine = create_engine(url, **kwargs)
 
     if url.startswith("sqlite"):

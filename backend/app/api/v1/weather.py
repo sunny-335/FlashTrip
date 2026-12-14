@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_db, require_permission
+from app.api.v1.deps import get_db, require_admin, require_permission
 from app.core.response import ok
 from app.services import weather_service
 
@@ -31,7 +31,7 @@ def get_config(request: Request, user: Any = Depends(require_permission("trip:se
 
 @router.put("/weather/config")
 def put_config(request: Request, cfg: dict | None = Body(default=None),
-               user: Any = Depends(require_permission("trip:settings"))):
+               user: Any = Depends(require_admin)):
     return ok(weather_service.save_weather_config(cfg or {}), request_id=_rid(request))
 
 

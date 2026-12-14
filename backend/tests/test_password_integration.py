@@ -89,6 +89,27 @@ def test_install_admin_policy_is_strict():
     password_policy.validate_password("password123")
 
 
+def test_owner_change_password_keeps_admin_policy(db):
+    """改密不得绕过管理员口径：否则可把 owner 密码降级为 2 类字符串。"""
+    owner = auth_service.create_user(db, username="owner-cp", password="Abc!9xQz", role="owner")
+    db.commit()
+
+    with pytest.raises(AppError) as err:
+        auth_service.change_password(db, owner, "Abc!9xQz", "akmzqtv7")
+    assert err.value.code == ErrorCode.VALIDATION
+    assert "管理员" in err.value.message
+    # 原密码仍然有效（失败不应改动任何状态）
+    assert auth_service.verify_password(owner.password_hash, "Abc!9xQz")
+
+
+def test_member_change_password_allows_two_classes(db):
+    member = auth_service.create_user(db, username="member-cp", password="akmzqtv7")
+    db.commit()
+
+    updated = auth_service.change_password(db, member, "akmzqtv7", "NewPass99")
+    assert auth_service.verify_password(updated.password_hash, "NewPass99")
+
+
 def test_password_strength_endpoint_returns_graded_result(client):
     weak = client.post("/api/v1/auth/password-strength",
                         json={"password": "abc"}).json()["data"]

@@ -12,19 +12,146 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="瞬旅" />
     <meta name="format-detection" content="telephone=no" />
-    <link rel="icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- 图标统一由 /logo.svg 派生：浏览器优先取矢量图标，iOS 用位图回退 -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="瞬旅 FlashTrip" />
     <meta property="og:description" content="瞬旅，轻量高颜值的 AI 旅行规划应用" />
-    <meta property="og:image" content="/logo.png" />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="瞬旅 FlashTrip" />
     <meta property="og:locale" content="zh_CN" />
     <meta property="og:site_name" content="瞬旅 FlashTrip" />
     <title>瞬旅 FlashTrip</title>
+    <!--
+      首屏骨架：在 JS/CSS 下载完成前先画出应用外壳，避免长时间白屏。
+      Vue 挂载时会替换 #app 的内容，App.vue 等待引导接口时复用同一套 boot-* 类。
+    -->
+    <style>
+      :root {
+        color-scheme: light dark;
+        --boot-bg: #fafaf8;
+        --boot-surface: #ffffff;
+        --boot-border: #e7e5e0;
+        --boot-muted: #eeece7;
+        --boot-fg: #6b7280;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --boot-bg: #141816;
+          --boot-surface: #1c211e;
+          --boot-border: #2a302c;
+          --boot-muted: #242a26;
+          --boot-fg: #8a938d;
+        }
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--boot-bg);
+      }
+      .boot-app {
+        min-height: 100vh;
+        background: var(--boot-bg);
+        color: var(--boot-fg);
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      .boot-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 56px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--boot-border);
+        background: var(--boot-surface);
+      }
+      .boot-logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+      }
+      .boot-brand {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .boot-main {
+        max-width: 1600px;
+        margin: 0 auto;
+        padding: 20px;
+      }
+      .boot-line {
+        height: 12px;
+        margin-bottom: 10px;
+        border-radius: 6px;
+        background: var(--boot-muted);
+      }
+      .boot-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 12px;
+        margin: 20px 0;
+      }
+      .boot-card {
+        height: 64px;
+        border: 1px solid var(--boot-border);
+        border-radius: 12px;
+        background: var(--boot-surface);
+      }
+      .boot-panels {
+        display: grid;
+        grid-template-columns: 2fr 1fr;
+        gap: 16px;
+      }
+      .boot-panel {
+        height: 180px;
+        border: 1px solid var(--boot-border);
+        border-radius: 12px;
+        background: var(--boot-surface);
+      }
+      .boot-tip {
+        margin-top: 24px;
+        font-size: 12px;
+        text-align: center;
+        opacity: 0.7;
+      }
+      @media (max-width: 640px) {
+        .boot-panels {
+          grid-template-columns: 1fr;
+        }
+        .boot-panels .boot-panel.small {
+          display: none;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot-app">
+        <header class="boot-bar">
+          <img class="boot-logo" src="/logo.svg" alt="" width="28" height="28" />
+          <span class="boot-brand">瞬旅</span>
+        </header>
+        <main class="boot-main">
+          <div class="boot-line" style="width: 8rem; height: 1.5rem"></div>
+          <div class="boot-line" style="width: 12rem"></div>
+          <div class="boot-cards">
+            <div class="boot-card"></div>
+            <div class="boot-card"></div>
+            <div class="boot-card"></div>
+            <div class="boot-card"></div>
+            <div class="boot-card"></div>
+          </div>
+          <div class="boot-panels">
+            <div class="boot-panel"></div>
+            <div class="boot-panel small"></div>
+          </div>
+          <p class="boot-tip">正在加载…</p>
+        </main>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

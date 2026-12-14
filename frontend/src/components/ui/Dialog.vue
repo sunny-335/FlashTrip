@@ -1,19 +1,21 @@
 <script setup lang="ts">
-/** 简化版对话框：Teleport + 遮罩 + ESC/点击遮罩关闭，v-model 控制显隐。 */
+/** 简化版对话框：Teleport + 遮罩 + ESC/点击遮罩关闭，v-model 控制显隐。
+ *  closable=false 时用于强制流程（首次改密 / 首次引导）：隐藏关闭按钮、禁用 ESC 与遮罩关闭。 */
 import { onBeforeUnmount, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 
 const open = defineModel<boolean>({ default: false })
-withDefaults(
-  defineProps<{ title?: string; description?: string; width?: string }>(),
-  { title: '', description: '', width: 'max-w-md' },
+const props = withDefaults(
+  defineProps<{ title?: string; description?: string; width?: string; closable?: boolean }>(),
+  { title: '', description: '', width: 'max-w-md', closable: true },
 )
 
 function close() {
+  if (!props.closable) return
   open.value = false
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && open.value) close()
+  if (e.key === 'Escape' && open.value && props.closable) close()
 }
 watch(open, (v) => {
   if (typeof window === 'undefined') return
@@ -36,7 +38,7 @@ onBeforeUnmount(() => {
               <h2 v-if="title" class="text-base font-semibold text-foreground">{{ title }}</h2>
               <p v-if="description" class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ description }}</p>
             </div>
-            <button class="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="关闭" @click="close">
+            <button v-if="closable" class="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label="关闭" @click="close">
               <X class="h-4 w-4" />
             </button>
           </div>

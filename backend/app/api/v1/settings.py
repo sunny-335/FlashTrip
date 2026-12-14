@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app import __version__
-from app.api.v1.deps import get_db, require_permission, require_user
+from app.api.v1.deps import get_db, is_admin, require_admin, require_permission, require_user
 from app.core.config_store import get_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.response import ok
@@ -25,6 +25,27 @@ router = APIRouter(tags=["settings"])
 def _assert_unlocked() -> None:
     if not get_config_store().is_unlocked():
         raise AppError(ErrorCode.INSTALL_LOCKED, "配置已锁定，请先解锁后再修改设置")
+
+
+# 全局实例配置字段：任何改动都会影响所有用户，必须 owner / admin。
+# moment_default_public 是「当前用户」的偏好，普通成员可自行修改。
+_GLOBAL_CONFIG_FIELDS = (
+    "redis_url", "redis_enabled", "ai_providers", "map_providers",
+    "map_default_provider_id", "audit_number", "ai_tools_enabled",
+    "mail", "weather", "backup",
+)
+
+
+def _assert_global_config_editable(user, payload) -> None:
+    """按字段判定：只提交个人偏好时允许成员，触及全局配置时要求管理员。
+
+    这些端点路径没有 trip_id，require_permission("trip:settings") 会退化为
+    「仅登录」，默认只读成员因此能改 SMTP / 对象存储 / Redis 连接串。
+    """
+    if is_admin(user):
+        return
+    if any(getattr(payload, field, None) is not None for field in _GLOBAL_CONFIG_FIELDS):
+        raise AppError(ErrorCode.FORBIDDEN, "需要 owner / admin 权限才能修改全局设置")
 
 
 def _moment_default_public(db: Session, user) -> bool:
@@ -71,9 +92,11 @@ def put_settings(
     payload: svc.ConfigUpdateIn,
     request: Request,
     db: Session = Depends(get_db),
-    user=Depends(require_permission("trip:settings")),
+    user=Depends(require_user),
 ):
-    # AI/地图供应商、默认底图、AI 工具开关属于业务配置，登录后即可修改；
+    _assert_global_config_editable(user, payload)
+    # 全局项（AI/地图供应商、默认底图、AI 工具开关、邮件/天气/备份）改动影响所有用户，
+    # 需要 owner / admin；成员只能维护自己的 moment_default_public。
     # 数据库 / 主密钥 / Redis 等危险项仍由 PUT /wizard/config 走解锁门禁。
     # ① 先写基础配置（整份 config.json 落盘）
     svc.update_config(db, payload)
@@ -107,7 +130,7 @@ def put_settings(
 def rotate_secret(
     request: Request,
     db: Session = Depends(get_db),
-    user=Depends(require_permission("trip:settings")),
+    user=Depends(require_admin),
 ):
     _assert_unlocked()
     return ok(svc.rotate_secret(db), request_id=getattr(request.state, "request_id", ""))
