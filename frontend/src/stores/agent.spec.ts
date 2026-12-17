@@ -132,18 +132,18 @@ describe('破坏性操作确认与附件上传', () => {
     expect(normal[0].arguments.confirm).toBeUndefined()
   })
 
-  it('删除类工具只走通用确认，即便后端 old 版本标记也不会被前端强行加 yes', () => {
+  it('删除类工具确认时同样回传 confirm=yes（缺省按工具名兜底）', () => {
     const agent = useAgentStore()
     agent.send('删掉拙政园', CTX)
     captured.onEvent!('tool_call', {
       toolCallId: 'd2', name: 'delete_plan_item', arguments: { item_id: 'i1' },
-      needConfirm: true, destructive: false,
+      needConfirm: true,
     })
     captured.onEvent!('done', { conversationId: 'conv-1', pendingConfirmation: true,
       toolCalls: [{ toolCallId: 'd2', name: 'delete_plan_item', arguments: { item_id: 'i1' } }] })
     agent.confirm([...agent.pendingCalls], CTX)
     const calls = (sentBody?.confirmToolCalls ?? []) as { name: string; arguments: Record<string, unknown> }[]
-    expect(calls[0].arguments.confirm).toBeUndefined()
+    expect(calls[0].arguments.confirm).toBe('yes')
   })
 
   it('把瞬间改为私有（destructive=false）同样不注入 confirm', () => {

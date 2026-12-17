@@ -6,12 +6,12 @@
 - user：用户级（列行程 / 新建行程 / 读取 AI 与提醒配置），只需登录；
 - admin：实例级设置（AI 工具开关、提醒调度），仅 owner / admin。
 
-破坏性操作只保留两类：对外公开（创建公开分享、把瞬间设为公开）与批量修改
-（批量重排计划时间、重设成员权限矩阵）。这两类在通用写确认之外还要求
-args.confirm == "yes"；该参数由前端确认卡注入，模型不得伪造。删除行程/日程/条目、
-归档、移除成员、撤销邀请或分享只走通用写确认，不再额外要求「是/否」。
-缩小公开范围（把瞬间改为私有、撤销分享）同样不需要「是/否」。
-工具入参统一校验并抛中文 AppError，供对话层回灌模型自我纠正。
+破坏性操作分两类，都需要在通用写确认之外再由前端注入 args.confirm == "yes"：
+不可逆删除（删除行程 / 行程日 / 条目 / 瞬间、移除成员、撤销邀请或分享）与
+对外公开、批量修改（创建公开分享、把瞬间设为公开、批量重排时间、重设权限矩阵）。
+该参数由前端确认卡注入，模型不得伪造。把瞬间改回私有属于缩小公开范围，只走
+通用写确认，不要求「是/否」。工具入参统一校验并抛中文 AppError，供对话层回灌
+模型自我纠正。
 
 开关语义保持不变：ai.tools_enabled 总开关；security.ai_tools_enabled 控制写工具；
 ai.tool_overrides 单工具覆盖。tool_call / tool_result 均落 ai_audit_logs。
@@ -242,9 +242,10 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         write=True, permission="trip:settings", group="行程",
     ),
     "delete_trip": _spec(
-        "删除（软删）行程，不可逆，需前端确认；权限 trip:settings",
-        {"trip_id": {"type": "string"}},
-        write=True, permission="trip:settings", group="行程",
+        "删除（软删）行程，不可逆，需要用户回答是/否二次确认（confirm=yes）；权限 trip:settings",
+        {"confirm": {"type": "string", "description": "用户二次确认，必须为 yes 才会执行"},
+         "trip_id": {"type": "string"}},
+        required=("confirm",), write=True, permission="trip:settings", destructive=True, group="行程",
     ),
     # ---------------------------------------------------------------- 日程写入
     "create_trip_day": _spec(
@@ -266,9 +267,13 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         required=("day_id",), write=True, permission="plan:write", group="日程",
     ),
     "delete_trip_day": _spec(
-        "删除行程日（写操作，不可逆，需前端确认，权限 plan:write）；该天条目会移入待规划池",
-        {"day_id": {"type": "string"}},
-        required=("day_id",), write=True, permission="plan:write", group="日程",
+        "删除行程日（写操作，不可逆，需 confirm=yes，权限 plan:write）；该天条目会移入待规划池",
+        {
+            "confirm": {"type": "string", "description": "必须为 yes"},
+            "day_id": {"type": "string"},
+        },
+        required=("confirm", "day_id"), write=True, permission="plan:write",
+        destructive=True, group="日程",
     ),
     "add_plan_item": _spec(
         "新增一个行程安排条目（写操作，需前端确认，权限 plan:write）。"
@@ -309,9 +314,11 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         required=("item_id",), write=True, permission="plan:write", group="日程",
     ),
     "delete_plan_item": _spec(
-        "删除行程条目（写操作，不可逆，需前端确认，权限 plan:write）",
-        {"item_id": {"type": "string"}},
-        required=("item_id",), write=True, permission="plan:write", group="日程",
+        "删除行程条目（写操作，不可逆，需 confirm=yes，权限 plan:write）",
+        {"confirm": {"type": "string", "description": "必须为 yes"},
+         "item_id": {"type": "string"}},
+        required=("confirm", "item_id"), write=True, permission="plan:write",
+        destructive=True, group="日程",
     ),
     "move_plan_item": _spec(
         "移动/重排一个行程安排条目（写操作，需前端确认，权限 plan:write）",
@@ -354,9 +361,11 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         required=("channel", "target_value"), write=True, permission="member:manage", group="协作",
     ),
     "revoke_invite": _spec(
-        "撤销一条未使用的邀请（写操作，不可逆，需前端确认，权限 member:manage）",
-        {"invite_id": {"type": "string"}},
-        required=("invite_id",), write=True, permission="member:manage", group="协作",
+        "撤销一条未使用的邀请（写操作，不可逆，需 confirm=yes，权限 member:manage）",
+        {"confirm": {"type": "string", "description": "必须为 yes"},
+         "invite_id": {"type": "string"}},
+        required=("confirm", "invite_id"), write=True, permission="member:manage",
+        destructive=True, group="协作",
     ),
     "update_member_permissions": _spec(
         "重设某位协作者的权限矩阵（批量修改，需 confirm=yes，权限 member:manage）。"
@@ -371,9 +380,11 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         destructive=True, additional=True,
     ),
     "remove_member": _spec(
-        "移除行程协作者（写操作，不可逆，需前端确认，权限 member:manage）；不能移除所有者",
-        {"member_id": {"type": "string"}},
-        required=("member_id",), write=True, permission="member:manage", group="协作",
+        "移除行程协作者（写操作，不可逆，需 confirm=yes，权限 member:manage）；不能移除所有者",
+        {"confirm": {"type": "string", "description": "必须为 yes"},
+         "member_id": {"type": "string"}},
+        required=("confirm", "member_id"), write=True, permission="member:manage",
+        destructive=True, group="协作",
     ),
     # ---------------------------------------------------------------- 瞬间写入
     "create_moment": _spec(
@@ -403,9 +414,11 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         additional=True,
     ),
     "delete_moment": _spec(
-        "删除一条旅途瞬间（写操作，不可逆，需前端确认，权限 moment:write）",
-        {"moment_id": {"type": "string"}},
-        required=("moment_id",), write=True, permission="moment:write", group="内容",
+        "删除一条旅途瞬间（写操作，不可逆，需 confirm=yes，权限 moment:write）",
+        {"confirm": {"type": "string", "description": "必须为 yes"},
+         "moment_id": {"type": "string"}},
+        required=("confirm", "moment_id"), write=True, permission="moment:write",
+        destructive=True, group="内容",
     ),
     "set_moment_public": _spec(
         "设置某条旅途瞬间是否对外公开（写操作，需前端确认，权限 moment:write）。"
@@ -432,9 +445,11 @@ TOOL_DEFS: dict[str, dict[str, Any]] = {
         group="分享",
     ),
     "revoke_share": _spec(
-        "撤销行程分享链接（写操作，不可逆，需前端确认，权限 member:manage）",
-        {"share_id": {"type": "string"}},
-        required=("share_id",), write=True, permission="member:manage", group="分享",
+        "撤销行程分享链接（写操作，不可逆，需 confirm=yes，权限 member:manage）",
+        {"confirm": {"type": "string", "description": "必须为 yes"},
+         "share_id": {"type": "string"}},
+        required=("confirm", "share_id"), write=True, permission="member:manage",
+        destructive=True, group="分享",
     ),
     # ---------------------------------------------------------------- 预算 / 费用
     "update_budget": _spec(
@@ -502,9 +517,10 @@ TOOL_GROUPS = tuple(dict.fromkeys(spec.get("group") or "其他" for spec in TOOL
 def is_destructive(name: str, args: dict | None = None) -> bool:
     """该次调用是否需要用户回答「是」（confirm=yes）。
 
-    只保留两类：对外公开（创建公开分享、把瞬间设为公开）与批量修改
-    （批量重排计划时间、重设成员权限矩阵）。set_moment_public 按方向判定 ——
-    设为公开要确认，改回私有属于缩小公开范围，只要通用写确认。
+    两类：不可逆删除 / 撤销 / 移除（delete_*、revoke_*、remove_member、撤销分享）
+    与对外公开、批量修改（创建公开分享、批量重排时间、重设权限矩阵）。
+    set_moment_public 按方向判定 —— 设为公开要确认，改回私有属于缩小公开范围，
+    只要通用写确认。
     """
     spec = TOOL_DEFS.get(name)
     if spec is None:
@@ -936,7 +952,7 @@ class ToolRegistry:
                 "arguments": args,
                 "permission": spec["permission"],
                 "destructive": destructive,
-                "message": ("该操作会对外公开或批量修改数据，请回答「是」确认"
+                "message": ("该操作不可逆或会对外公开、批量修改数据，请回答「是」确认"
                             if destructive else "该操作会修改行程数据，请在前端确认后执行"),
             }
 
@@ -950,7 +966,7 @@ class ToolRegistry:
         if is_destructive(name, args) and confirmed and not _yes(args.get("confirm")):
             raise AppError(
                 ErrorCode.VALIDATION,
-                f"「{name}」属于对外公开或批量修改操作，需要用户明确确认（confirm 必须为 yes）后才能执行",
+                f"「{name}」属于不可逆删除、对外公开或批量修改操作，需要用户明确确认（confirm 必须为 yes）后才能执行",
             )
 
         result = self._dispatch(name, args)

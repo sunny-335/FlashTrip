@@ -647,8 +647,8 @@ def _chat_stream(cfg: dict, conv: AiConversation, messages: list[dict], payload:
     pre_calls: list[dict] = []
     pre_results: list[dict] = []
     if isinstance(confirmed, list) and confirmed:
-        # 只有对外公开（公开分享 / 公开瞬间）与批量修改（重排时间 / 重设权限矩阵）
-        # 需要用户回答「是」：未确认时整批工具都不执行，避免对外暴露或批量误改。
+        # 破坏性操作（不可逆删除 / 撤销 / 移除、对外公开、批量修改）需要用户回答「是」：
+        # 未确认时整批工具都不执行，避免误删或对外暴露。
         for item in confirmed:
             if not isinstance(item, dict):
                 continue
@@ -667,7 +667,7 @@ def _chat_stream(cfg: dict, conv: AiConversation, messages: list[dict], payload:
             if yes not in _CONFIRM_YES:
                 yield emit_event("error", {
                     "code": ErrorCode.VALIDATION,
-                    "message": f"「{name}」属于对外公开或批量修改操作，需要用户回答「是」二次确认"
+                    "message": f"「{name}」属于不可逆删除、对外公开或批量修改操作，需要用户回答「是」二次确认"
                                "（confirm: \"yes\"）后才可执行",
                 })
                 return

@@ -89,10 +89,18 @@ export const TOOL_LABELS: Record<string, string> = {
 }
 
 /** 破坏性 / 对外可见工具：确认卡上要求用户明确回答「是」，后端要求 confirm=yes。
- *  与后端 is_destructive 对齐：只保留对外公开（公开分享、把瞬间设为公开）与批量修改
- *  （批量重排时间、重设权限矩阵）。set_moment_public 按方向判定，改回私有不算破坏性，
- *  故实际以每次调用回传的 destructive 为准，这里只作为缺省兜底。 */
+ *  与后端 is_destructive 对齐：不可逆删除 / 撤销 / 移除（delete_*、revoke_*、remove_member）
+ *  与对外公开、批量修改（公开分享、公开瞬间、批量重排时间、重设权限矩阵）。
+ *  set_moment_public 按方向判定，改回私有不算破坏性，故实际以每次调用回传的
+ *  destructive 为准，这里只作为缺省兜底。 */
 export const DESTRUCTIVE_TOOL_LABELS: Record<string, string> = {
+  delete_trip: '删除行程',
+  delete_trip_day: '删除行程日',
+  delete_plan_item: '删除行程条目',
+  delete_moment: '删除旅途瞬间',
+  revoke_invite: '撤销邀请',
+  revoke_share: '撤销分享链接',
+  remove_member: '移除成员',
   set_moment_public: '公开旅途瞬间',
   create_share: '创建公开分享链接',
   rearrange_plan_times: '批量重排计划时间',

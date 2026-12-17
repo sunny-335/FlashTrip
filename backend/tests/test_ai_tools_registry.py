@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -34,8 +34,12 @@ from app.services.ai.tools import (
 )
 
 _ADMIN_TOOLS = {"update_ai_tools_config", "update_reminder_config"}
-# 「是/否」确认只覆盖对外公开与批量修改两类；set_moment_public 按方向单独判定
-_EXPECTED_DESTRUCTIVE = {"create_share", "rearrange_plan_times", "update_member_permissions"}
+# 不可逆删除 / 撤销 / 移除 + 对外公开 + 批量修改都需要「是/否」；set_moment_public 按方向单独判定
+_EXPECTED_DESTRUCTIVE = {
+    "delete_trip", "delete_trip_day", "delete_plan_item", "delete_moment",
+    "revoke_invite", "revoke_share", "remove_member",
+    "create_share", "rearrange_plan_times", "update_member_permissions",
+}
 
 
 @pytest.fixture()
@@ -74,9 +78,9 @@ def _seed(db) -> SimpleNamespace:
         ))
     db.add_all([
         TripMember(id="tm-owner", trip_id=trip.id, user_id=owner.id, role="owner",
-                   joined_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+                   joined_at=datetime(2026, 1, 1, tzinfo=UTC)),
         TripMember(id="tm-member", trip_id=trip.id, user_id=member.id, role="member",
-                   joined_at=datetime(2026, 1, 2, tzinfo=timezone.utc)),
+                   joined_at=datetime(2026, 1, 2, tzinfo=UTC)),
         Permission(trip_member_id="tm-member", permission_key="trip:read", granted=True),
     ])
     db.commit()
@@ -126,8 +130,8 @@ def test_tool_config_exposes_groups_destructive_and_write_gate():
     assert config["groups"] and "行程" in config["groups"]
     item = next(row for row in config["tools"] if row["name"] == "create_share")
     assert item["destructive"] is True and item["group"] == "分享"
-    # 删除类不再要求「是/否」，只走通用写确认
-    assert next(row for row in config["tools"] if row["name"] == "delete_trip")["destructive"] is False
+    # 删除类同样要求「是/否」
+    assert next(row for row in config["tools"] if row["name"] == "delete_trip")["destructive"] is True
     # 提示词覆盖新工具组与权限边界，避免模型只会用旧的 handful 工具
     assert "协作" in SYSTEM_PROMPT and "update_member_permissions" in SYSTEM_PROMPT
     assert "update_ai_tools_config" in SYSTEM_PROMPT
@@ -233,10 +237,15 @@ def test_plan_item_lifecycle_and_write_confirmation(db):
     archived = registry.execute("archive_trip", {}, confirmed=True)["result"]
     assert archived["status"] == "archived"
 
-    # 删除条目只走通用写确认：未确认时返回 needConfirm，确认后无需 confirm=yes
+    # 删除条目是不可逆操作：未带 confirm=yes 时拒绝，确认后才执行
     pending = registry.execute("delete_plan_item", {"item_id": item["id"]}, confirmed=False)
-    assert pending["needConfirm"] is True and pending["destructive"] is False
-    registry.execute("delete_plan_item", {"item_id": item["id"]}, confirmed=True)
+    assert pending["needConfirm"] is True and pending["destructive"] is True
+    with pytest.raises(AppError) as exc:
+        registry.execute("delete_plan_item", {"item_id": item["id"]}, confirmed=True)
+    assert exc.value.code == ErrorCode.VALIDATION and "confirm" in exc.value.message
+    registry.execute("delete_plan_item", {
+        "item_id": item["id"], "confirm": "yes",
+    }, confirmed=True)
     assert registry.execute("get_plan", {}, confirmed=False)["result"] == []
 
 
@@ -304,27 +313,32 @@ def test_moment_with_attachment_validates_and_public_switch_confirmation(db):
     listed = registry.execute("get_moments", {}, confirmed=False)["result"]
     assert [row["id"] for row in listed] == [moment["id"]]
 
-    registry.execute("delete_moment", {"moment_id": moment["id"]}, confirmed=True)
+    registry.execute("delete_moment", {"moment_id": moment["id"], "confirm": "yes"}, confirmed=True)
     assert registry.execute("get_moments", {}, confirmed=False)["result"] == []
 
 
-def test_destructive_flag_is_public_or_batch_only(db):
-    """「是/否」只覆盖对外公开与批量修改，删除/撤销/改私有都只要通用确认。"""
-    assert is_destructive("create_share") is True
-    assert is_destructive("rearrange_plan_times") is True
-    assert is_destructive("update_member_permissions") is True
+def test_destructive_flag_covers_deletes_public_and_batch(db):
+    """「是/否」覆盖不可逆删除 / 撤销 / 移除、对外公开与批量修改；改私有只要通用确认。"""
+    for name in ("delete_trip", "delete_trip_day", "delete_plan_item", "delete_moment",
+                 "remove_member", "revoke_invite", "revoke_share",
+                 "create_share", "rearrange_plan_times", "update_member_permissions"):
+        assert is_destructive(name) is True, name
     assert is_destructive("set_moment_public", {"is_public": True}) is True
     assert is_destructive("set_moment_public", {"is_public": False}) is False
-    for name in ("delete_trip", "delete_trip_day", "delete_plan_item", "delete_moment",
-                 "remove_member", "revoke_invite", "revoke_share"):
+    for name in ("archive_trip", "update_trip", "add_plan_item", "update_plan_item",
+                 "create_moment", "update_moment"):
         assert is_destructive(name) is False, name
 
     seed = _seed(db)
     registry = _registry(db, seed.owner)
     pending = registry.execute("delete_trip", {}, confirmed=False)
-    assert pending["needConfirm"] is True and pending["destructive"] is False
+    assert pending["needConfirm"] is True and pending["destructive"] is True
     pending_share = registry.execute("create_share", {"expires_days": 3}, confirmed=False)
     assert pending_share["needConfirm"] is True and pending_share["destructive"] is True
+    pending_private = registry.execute(
+        "set_moment_public", {"moment_id": "m-x", "is_public": False}, confirmed=False
+    )
+    assert pending_private["needConfirm"] is True and pending_private["destructive"] is False
 
 
 # ---------------------------------------------------------------- 协作 / 分享 / 预算
@@ -367,13 +381,19 @@ def test_member_invite_permission_and_removal(db):
     assert granted.granted is True
 
     with pytest.raises(AppError) as exc:
-        registry.execute("remove_member", {"member_id": "tm-owner"}, confirmed=True)
+        registry.execute("remove_member", {"member_id": "tm-owner", "confirm": "yes"}, confirmed=True)
     assert exc.value.code == ErrorCode.FORBIDDEN
-    registry.execute("remove_member", {"member_id": "tm-member"}, confirmed=True)
+    with pytest.raises(AppError) as exc:
+        registry.execute("remove_member", {"member_id": "tm-member"}, confirmed=True)
+    assert exc.value.code == ErrorCode.VALIDATION
+    registry.execute("remove_member", {"member_id": "tm-member", "confirm": "yes"}, confirmed=True)
     assert [row["id"] for row in registry.execute("list_members", {}, confirmed=False)["result"]] == ["tm-owner"]
 
     invite_id = invite["invitation"]["id"]
-    registry.execute("revoke_invite", {"invite_id": invite_id}, confirmed=True)
+    with pytest.raises(AppError) as exc:
+        registry.execute("revoke_invite", {"invite_id": invite_id}, confirmed=True)
+    assert exc.value.code == ErrorCode.VALIDATION
+    registry.execute("revoke_invite", {"invite_id": invite_id, "confirm": "yes"}, confirmed=True)
     assert registry.execute("list_invites", {}, confirmed=False)["result"][0]["revokedAt"]
 
 
@@ -390,7 +410,7 @@ def test_share_link_and_budget_updates(db):
     assert share["url"].endswith(share["token"])
     shares = registry.execute("get_shares", {}, confirmed=False)["result"]
     assert len(shares) == 1 and "token" not in shares[0]
-    registry.execute("revoke_share", {"share_id": share["id"]}, confirmed=True)
+    registry.execute("revoke_share", {"share_id": share["id"], "confirm": "yes"}, confirmed=True)
     assert registry.execute("get_shares", {}, confirmed=False)["result"][0]["revoked_at"]
 
     budget = registry.execute("update_budget", {

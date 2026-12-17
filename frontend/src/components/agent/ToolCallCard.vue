@@ -47,7 +47,7 @@ const statusLabel: Record<string, string> = {
 
     <p v-if="call.needConfirm" class="mt-1.5 flex items-start gap-1 text-amber-700">
       <ShieldAlert class="mt-0.5 h-3 w-3 shrink-0" />
-      <span v-if="destructive">「{{ label }}」会对外公开或批量修改数据，请回答「是」确认；选择「否」即取消本次操作</span>
+      <span v-if="destructive">「{{ label }}」不可逆或会对外公开、批量修改数据，请回答「是」确认；选择「否」即取消本次操作</span>
       <span v-else>{{ call.message || '该操作会修改行程数据，请确认后执行' }}</span>
       <span v-if="call.permission" class="font-mono text-[10px]">（{{ call.permission }}）</span>
     </p>

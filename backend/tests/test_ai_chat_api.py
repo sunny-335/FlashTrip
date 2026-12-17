@@ -359,8 +359,8 @@ def test_chat_destructive_tool_requires_explicit_yes_before_execute(env):
     assert _FakeRegistry.instances[-1].executed == [("create_share", {"expires_days": 3, "confirm": "yes"})]
 
 
-def test_chat_delete_tool_only_needs_generic_confirmation(env):
-    """删除类只走通用写确认：确认回传即执行，不再要求 confirm=yes。"""
+def test_chat_delete_tool_requires_yes_before_execute(env):
+    """删除类属于不可逆操作：确认回传但没带 confirm=yes 时整批不执行。"""
     class _DeleteGateway(_ScriptedGateway):
         def __init__(self, *args, **kwargs):
             kwargs["round1_calls"] = [{"id": "call-del", "name": "delete_plan_item",
@@ -377,8 +377,23 @@ def test_chat_delete_tool_only_needs_generic_confirmation(env):
         }],
     })
     events = _parse_events(resp.text)
-    assert not [d for n, d in events if n == "error"]
-    assert _FakeRegistry.instances[-1].executed == [("delete_plan_item", {"item_id": "item-1"})]
+    errors = [d for n, d in events if n == "error"]
+    assert errors and "不可逆删除" in errors[0]["message"]
+    assert all(not reg.executed for reg in _FakeRegistry.instances)
+
+    resp2 = _chat(env, {
+        "messages": [{"role": "user", "content": "删掉这个条目"}],
+        "trip_id": "trip-1",
+        "confirmToolCalls": [{
+            "toolCallId": "call-del", "name": "delete_plan_item",
+            "arguments": {"item_id": "item-1", "confirm": "yes"},
+        }],
+    })
+    events2 = _parse_events(resp2.text)
+    assert not [d for n, d in events2 if n == "error"]
+    assert _FakeRegistry.instances[-1].executed == [
+        ("delete_plan_item", {"item_id": "item-1", "confirm": "yes"})
+    ]
 
 
 def test_chat_write_tool_requires_confirmation(env):
