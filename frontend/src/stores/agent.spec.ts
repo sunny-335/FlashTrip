@@ -7,10 +7,12 @@ import { api } from '@/lib/api'
 import { usePlanStore } from './plan'
 
 let captured: { onEvent?: (e: string, d: unknown) => void; onDone?: () => void } = {}
+let sentBody: Record<string, unknown> | null = null
 vi.mock('@/lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), del: vi.fn() },
-  postSSE: vi.fn((_path, _body, handlers) => {
+  postSSE: vi.fn((_path, body, handlers) => {
     captured = handlers
+    sentBody = body as Record<string, unknown>
     return { abort: vi.fn() }
   }),
   ApiError: class extends Error {},
@@ -25,6 +27,7 @@ const CTX = { scope: 'plan', trip_id: 't1', tab: 'trip-plan', path: '', selectio
 
 beforeEach(() => {
   captured = {}
+  sentBody = null
   planLoad.mockClear()
   setActivePinia(createPinia())
 })
@@ -99,6 +102,79 @@ describe('handleEvent 写工具二次确认', () => {
     expect(agent.pendingCalls).toHaveLength(1)
     expect(agent.pendingCalls[0].toolCallId).toBe('c2')
     expect(agent.pendingCalls[0].status).toBe('pending')
+  })
+})
+
+describe('破坏性操作确认与附件上传', () => {
+  it('对外公开 / 批量修改确认时回传 confirm=yes，普通写工具与删除类都不添加该字段', () => {
+    const agent = useAgentStore()
+    agent.send('生成分享链接', CTX)
+    captured.onEvent!('tool_call', {
+      toolCallId: 'd1', name: 'create_share', arguments: { expires_days: 3 },
+      needConfirm: true, destructive: true,
+    })
+    captured.onEvent!('done', { conversationId: 'conv-1', pendingConfirmation: true,
+      toolCalls: [{ toolCallId: 'd1', name: 'create_share', arguments: { expires_days: 3 } }] })
+    agent.confirm([...agent.pendingCalls], CTX)
+    const calls = (sentBody?.confirmToolCalls ?? []) as { name: string; arguments: Record<string, unknown> }[]
+    expect(calls[0].name).toBe('create_share')
+    expect(calls[0].arguments.confirm).toBe('yes')
+
+    const agent2 = useAgentStore()
+    agent2.send('加故宫', CTX)
+    captured.onEvent!('tool_call', {
+      toolCallId: 'w1', name: 'add_plan_item', arguments: { title: '故宫' }, needConfirm: true,
+    })
+    captured.onEvent!('done', { conversationId: 'conv-2', pendingConfirmation: true,
+      toolCalls: [{ toolCallId: 'w1', name: 'add_plan_item', arguments: { title: '故宫' } }] })
+    agent2.confirm([...agent2.pendingCalls], CTX)
+    const normal = (sentBody?.confirmToolCalls ?? []) as { name: string; arguments: Record<string, unknown> }[]
+    expect(normal[0].arguments.confirm).toBeUndefined()
+  })
+
+  it('删除类工具只走通用确认，即便后端 old 版本标记也不会被前端强行加 yes', () => {
+    const agent = useAgentStore()
+    agent.send('删掉拙政园', CTX)
+    captured.onEvent!('tool_call', {
+      toolCallId: 'd2', name: 'delete_plan_item', arguments: { item_id: 'i1' },
+      needConfirm: true, destructive: false,
+    })
+    captured.onEvent!('done', { conversationId: 'conv-1', pendingConfirmation: true,
+      toolCalls: [{ toolCallId: 'd2', name: 'delete_plan_item', arguments: { item_id: 'i1' } }] })
+    agent.confirm([...agent.pendingCalls], CTX)
+    const calls = (sentBody?.confirmToolCalls ?? []) as { name: string; arguments: Record<string, unknown> }[]
+    expect(calls[0].arguments.confirm).toBeUndefined()
+  })
+
+  it('把瞬间改为私有（destructive=false）同样不注入 confirm', () => {
+    const agent = useAgentStore()
+    agent.send('把这条瞬间改为私有', CTX)
+    captured.onEvent!('tool_call', {
+      toolCallId: 'm1', name: 'set_moment_public', arguments: { moment_id: 'x', is_public: false },
+      needConfirm: true, destructive: false,
+    })
+    captured.onEvent!('done', { conversationId: 'conv-1', pendingConfirmation: true,
+      toolCalls: [{ toolCallId: 'm1', name: 'set_moment_public', arguments: { moment_id: 'x', is_public: false } }] })
+    agent.confirm([...agent.pendingCalls], CTX)
+    const calls = (sentBody?.confirmToolCalls ?? []) as { name: string; arguments: Record<string, unknown> }[]
+    expect(calls[0].arguments.confirm).toBeUndefined()
+  })
+
+  it('上传的附件随本轮消息发送，并在发送后清空', () => {
+    const agent = useAgentStore()
+    agent.addAttachment({ id: 'att-1', filename: 'sunset.jpg', mime: 'image/jpeg', size: 100 })
+    agent.addAttachment({ id: 'att-1', filename: 'dup.jpg' })
+    expect(agent.attachments).toHaveLength(1)
+
+    agent.send('用这张图发一条瞬间', CTX)
+    expect(sentBody?.attachments).toEqual([
+      { id: 'att-1', filename: 'sunset.jpg', mime: 'image/jpeg', size: 100 },
+    ])
+    expect(agent.attachments).toHaveLength(0)
+
+    agent.addAttachment({ id: 'att-2', filename: 'night.jpg' })
+    agent.removeAttachment('att-2')
+    expect(agent.attachments).toHaveLength(0)
   })
 })
 

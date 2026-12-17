@@ -107,19 +107,20 @@ def get_plan(db: Session, trip_id: str) -> dict:
     }
 
 
-def build_route(db: Session, trip_id: str) -> dict:
-    """按 day / sort_key 顺序生成 GeoJSON FeatureCollection（点 + 连线）。"""
+def build_route(db: Session, trip_id: str, day_id: str | None = None) -> dict:
+    """按 day / sort_key 顺序生成 GeoJSON FeatureCollection（点 + 连线）。
+
+    传 day_id 时只返回该天的点与连线（AI 按天读取，避免一次灌入整趟行程）。
+    """
     _trip_or_404(db, trip_id)
-    items = (
-        db.query(PlanItem)
-        .filter(
-            PlanItem.trip_id == trip_id,
-            PlanItem.lng.isnot(None),
-            PlanItem.lat.isnot(None),
-        )
-        .order_by(PlanItem.day_id, PlanItem.sort_key)
-        .all()
+    query = db.query(PlanItem).filter(
+        PlanItem.trip_id == trip_id,
+        PlanItem.lng.isnot(None),
+        PlanItem.lat.isnot(None),
     )
+    if day_id:
+        query = query.filter(PlanItem.day_id == day_id)
+    items = query.order_by(PlanItem.day_id, PlanItem.sort_key).all()
     coords: list[list[float]] = []
     features: list[dict[str, Any]] = []
     for item in items:

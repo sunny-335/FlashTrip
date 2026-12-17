@@ -56,8 +56,8 @@ def test_ensure_coords_fills_wgs84_when_missing(monkeypatch):
     }
     seen = {}
 
-    def fake_search(db, cfg, *, query, city=None, limit=20, categories=None):  # noqa: ARG001
-        seen["query"] = query
+    def fake_search(q, provider=None, city="", cfg=None):  # noqa: ARG001
+        seen["query"] = q
         seen["city"] = city
         return [poi]
 

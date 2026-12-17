@@ -130,8 +130,12 @@ def test_view_count_and_list_shapes(db, trip):
 
 
 def test_public_view_route_coords_and_map_config(db, trip):
-    """公开视图必须带坐标（含 coord_system 原样标记）与匿名可加载的底图配置，
-    前端据此归一化 + 按底图坐标系转换后绘制连线与标记。"""
+    """公开视图必须带行程日与全部计划项（含无坐标项），坐标保留 coord_system 原样标记，
+    并给出匿名可加载的底图配置，前端据此归一化 + 按底图坐标系转换后绘制连线与标记。"""
+    from app.models.trip import TripDay
+
+    db.add(TripDay(id="d1", trip_id="t1", day_index=1, sort_key="d000001",
+                   date=date(2026, 11, 25), title="苏州古城"))
     g_lng, g_lat = wgs84_to_gcj02(116.407, 39.904)
     db.add(PlanItem(id="i1", trip_id="t1", title="故宫", type="place",
                     day_id="d1", sort_key="a", lng=116.397, lat=39.918,
@@ -143,17 +147,22 @@ def test_public_view_route_coords_and_map_config(db, trip):
     db.add(PlanItem(id="i3", trip_id="t1", title="鸟巢", type="place",
                     day_id=None, sort_key="a", lng=116.397, lat=39.993,
                     coord_system="WGS84"))
-    # 无坐标的项不进入路线
+    # 无坐标的项也要出现在每日行程里（地图会忽略它，列表不能丢）
     db.add(PlanItem(id="i4", trip_id="t1", title="备注", type="note",
                     day_id="d1", sort_key="c", lng=None, lat=None))
     db.commit()
 
     view = ss.public_view(db, ss.create_share(db, "t1")["token"])
 
+    assert view["trip_days"] == [
+        {"id": "d1", "day_index": 1, "date": "2026-11-25", "title": "苏州古城"}
+    ]
     items = view["plan_items"]
-    assert [i["id"] for i in items] == ["i1", "i2", "i3"]
+    # 天内按 sort_key，待规划池排末尾；无坐标条目同样下发
+    assert [i["id"] for i in items] == ["i1", "i2", "i4", "i3"]
     assert items[0]["coord_system"] == "WGS84"
     assert items[1]["coord_system"] == "GCJ02"
+    assert items[2]["lng"] is None
     # 坐标按入库原值返回（不在后端做底图转换），coord_system 如实标记供前端归一化
     assert items[1]["lng"] == pytest.approx(g_lng)
     assert items[1]["lat"] == pytest.approx(g_lat)

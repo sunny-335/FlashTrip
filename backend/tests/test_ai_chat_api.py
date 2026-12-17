@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.v1 import ai as ai_module
 from app.api.v1 import deps
-from app.core.errors import ErrorCode
+from app.core.errors import AppError, ErrorCode
 from app.db.base import Base
 from app.models.ai import AiAuditLog, AiConversation, AiMessage
 from app.services.ai.gateway import sse
@@ -287,6 +287,98 @@ def test_chat_unknown_tool_recovered_not_aborted(env):
     assert "event: error" not in resp.text
     # 失败结果已回灌，模型第二轮给出最终回答
     assert any("北京今天晴" in (d.get("delta") or "") for n, d in events if n == "delta")
+
+
+def test_chat_recoverable_tool_error_is_fed_back_to_model(env):
+    """工具参数/权限类错误不回灌为致命 error，而是作为 tool_result 让模型自我纠正。"""
+
+    class _FailRegistry(_FakeRegistry):
+        def execute(self, name, arguments=None, *, confirmed=False) -> dict:
+            self.executed.append((name, dict(arguments or {})))
+            raise AppError(ErrorCode.VALIDATION, "参数 city 不合法：请提供城市名称")
+
+    _patch_gateway(env.monkeypatch, registry_cls=_FailRegistry)
+    resp = _chat(env, {"messages": [{"role": "user", "content": "北京天气怎么样？"}]})
+    assert resp.status_code == 200
+    events = _parse_events(resp.text)
+    assert "event: error" not in resp.text
+    failure = [d for n, d in events if n == "tool_result"][0]
+    assert failure["result"]["error"]["code"] == ErrorCode.VALIDATION
+    assert "city" in failure["result"]["error"]["message"]
+    # 失败结果已回灌，第二轮继续生成最终回答
+    rounds = [c for c in _ScriptedGateway.instances[0].calls if c["stream"]]
+    assert len(rounds) == 2
+    assert any(m.get("role") == "tool" for m in rounds[1]["messages"])
+    assert any("北京今天晴" in (d.get("delta") or "") for n, d in events if n == "delta")
+
+
+def test_chat_destructive_tool_requires_explicit_yes_before_execute(env):
+    """对外公开 / 批量修改类工具除写确认外，还必须回传 confirm=yes；未带时整批不执行。"""
+    calls = [{"id": "call-del", "name": "create_share",
+              "arguments": '{"expires_days": 3}'}]
+
+    class _DeleteGateway(_ScriptedGateway):
+        def __init__(self, *args, **kwargs):
+            kwargs["round1_calls"] = calls
+            super().__init__(*args, **kwargs)
+
+    _patch_gateway(env.monkeypatch, gateway_cls=_DeleteGateway)
+    resp = _chat(env, {"messages": [{"role": "user", "content": "生成一个分享链接"}],
+                       "trip_id": "trip-1"})
+    events = _parse_events(resp.text)
+    done = [d for n, d in events if n == "done"][-1]
+    assert done["pendingConfirmation"] is True
+    assert done["toolCalls"][0]["name"] == "create_share"
+
+    # 用户确认但后端没收到 confirm=yes：直接报错，绝不执行
+    resp2 = _chat(env, {
+        "messages": [{"role": "user", "content": "生成一个分享链接"}],
+        "trip_id": "trip-1",
+        "confirmToolCalls": [{
+            "toolCallId": "call-del", "name": "create_share",
+            "arguments": {"expires_days": 3},
+        }],
+    })
+    events2 = _parse_events(resp2.text)
+    errors = [d for n, d in events2 if n == "error"]
+    assert errors and "对外公开或批量修改" in errors[0]["message"]
+    assert not [d for n, d in events2 if n == "tool_result"]
+    assert all(not reg.executed for reg in _FakeRegistry.instances)
+
+    # 带上 confirm=yes 才执行
+    resp3 = _chat(env, {
+        "messages": [{"role": "user", "content": "生成一个分享链接"}],
+        "trip_id": "trip-1",
+        "confirmToolCalls": [{
+            "toolCallId": "call-del", "name": "create_share",
+            "arguments": {"expires_days": 3, "confirm": "yes"},
+        }],
+    })
+    events3 = _parse_events(resp3.text)
+    assert [d for n, d in events3 if n == "tool_result"]
+    assert _FakeRegistry.instances[-1].executed == [("create_share", {"expires_days": 3, "confirm": "yes"})]
+
+
+def test_chat_delete_tool_only_needs_generic_confirmation(env):
+    """删除类只走通用写确认：确认回传即执行，不再要求 confirm=yes。"""
+    class _DeleteGateway(_ScriptedGateway):
+        def __init__(self, *args, **kwargs):
+            kwargs["round1_calls"] = [{"id": "call-del", "name": "delete_plan_item",
+                                       "arguments": '{"item_id": "item-1"}'}]
+            super().__init__(*args, **kwargs)
+
+    _patch_gateway(env.monkeypatch, gateway_cls=_DeleteGateway)
+    resp = _chat(env, {
+        "messages": [{"role": "user", "content": "删掉这个条目"}],
+        "trip_id": "trip-1",
+        "confirmToolCalls": [{
+            "toolCallId": "call-del", "name": "delete_plan_item",
+            "arguments": {"item_id": "item-1"},
+        }],
+    })
+    events = _parse_events(resp.text)
+    assert not [d for n, d in events if n == "error"]
+    assert _FakeRegistry.instances[-1].executed == [("delete_plan_item", {"item_id": "item-1"})]
 
 
 def test_chat_write_tool_requires_confirmation(env):

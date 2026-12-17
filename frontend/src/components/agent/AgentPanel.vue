@@ -3,13 +3,13 @@
  *  写工具二次确认，以及 GET /ai/tools 的全站可用操作清单（中文标签）。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { Sparkles, Send, Square, RotateCcw, X, Bot, Plus, Wrench, ChevronDown, Maximize2, Minimize2, Pencil, Trash2, TrainFront, Baby, WalletCards, ListChecks, Loader2 } from 'lucide-vue-next'
+import { Sparkles, Send, Square, RotateCcw, X, Bot, Plus, Wrench, ChevronDown, Maximize2, Minimize2, Pencil, Trash2, TrainFront, Baby, WalletCards, ListChecks, Loader2, Paperclip } from 'lucide-vue-next'
 import { api, ApiError } from '@/lib/api'
 import Button from '@/components/ui/Button.vue'
 import Badge from '@/components/ui/Badge.vue'
 import MessageBubble from './MessageBubble.vue'
 import { useAgentContext } from '@/composables/useAgentContext'
-import { useAgentStore, toolLabel, type ToolCall } from '@/stores/agent'
+import { useAgentStore, toolLabel, type AgentAttachment, type ToolCall } from '@/stores/agent'
 
 const props = withDefaults(defineProps<{ title?: string; compact?: boolean }>(), {
   title: '瞬旅 AI', compact: false,
@@ -29,10 +29,11 @@ const configError = ref('')
 
 interface AiProvider { id: string; label: string; model: string; enabled: boolean; hasKey: boolean }
 interface AiModel { id: string; ownedBy?: string }
-interface ToolItem { name: string; description: string; write: boolean; permission: string | null; enabled: boolean }
+interface ToolItem { name: string; description: string; write: boolean; permission: string | null; enabled: boolean; group?: string; destructive?: boolean }
 interface ToolsConfig {
   enabled: boolean
   requiresConfirmation: boolean
+  groups?: string[]
   readTools: string[]
   writeTools: string[]
   tools: ToolItem[]
@@ -43,6 +44,8 @@ const modelOptions = ref<AiModel[]>([])
 const tools = ref<ToolsConfig | null>(null)
 const toolsOpen = ref(false)
 const fullscreen = ref(false)
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = ref(false)
 
 async function renameSelected() {
   const id = agent.conversationId
@@ -158,6 +161,40 @@ function send() {
   void scrollToBottom()
 }
 
+/** 上传图片给当前行程：成功后把 attachment id 交给 store，随本轮消息注入后端工具上下文；
+ *  AI 可用 create_moment 的 media 直接引用，无需在对话里传输二进制。 */
+async function onPickFiles(event: Event) {
+  const target = event.target as HTMLInputElement
+  const files = Array.from(target.files ?? [])
+  target.value = ''
+  if (!files.length) return
+  const tripId = String(context.value.trip_id || '')
+  if (!tripId) {
+    configError.value = '请先打开一个行程，再上传图片'
+    return
+  }
+  uploading.value = true
+  configError.value = ''
+  try {
+    for (const file of files.slice(0, 3)) {
+      if (!file.type.startsWith('image/')) {
+        configError.value = '仅支持上传图片（png/jpeg/webp/gif）'
+        continue
+      }
+      const form = new FormData()
+      form.append('file', file)
+      form.append('trip_id', tripId)
+      form.append('kind', 'moment')
+      const row = await api.upload<AgentAttachment>('/uploads', form)
+      agent.addAttachment({ id: row.id, filename: row.filename, mime: row.mime, size: row.size })
+    }
+  } catch (e) {
+    configError.value = e instanceof ApiError ? e.message : '图片上传失败，请稍后重试'
+  } finally {
+    uploading.value = false
+  }
+}
+
 function sendQuick(prompt: string) {
   if (agent.streaming) return
   input.value = prompt
@@ -261,8 +298,10 @@ onMounted(() => {
       <p v-if="!tools" class="text-muted-foreground">正在读取可用操作…</p>
       <p v-else-if="!tools.tools.length" class="text-muted-foreground">暂无可用操作。</p>
       <div v-for="t in (tools?.tools ?? [])" :key="t.name" class="flex items-center gap-1.5 rounded-md bg-card px-2 py-1.5">
+        <span v-if="t.group" class="shrink-0 rounded bg-muted px-1 py-0.5 text-[9px] text-muted-foreground">{{ t.group }}</span>
         <span class="shrink-0 font-medium text-foreground">{{ toolLabel(t.name) }}</span>
         <Badge class="shrink-0" :variant="t.write ? 'outline' : 'secondary'">{{ t.write ? '写入·需确认' : '只读' }}</Badge>
+        <span v-if="t.destructive" class="shrink-0 rounded bg-destructive/10 px-1 py-0.5 text-[9px] text-destructive">二次确认</span>
         <span v-if="!t.enabled" class="shrink-0 text-muted-foreground">已停用</span>
         <span class="ml-auto truncate text-right text-[10px] text-muted-foreground" :title="t.description">{{ t.description }}</span>
       </div>
@@ -321,23 +360,58 @@ onMounted(() => {
     </div>
 
     <!-- 输入区 -->
-    <div class="flex items-end gap-2 border-t border-border/80 bg-card/90 p-3">
-      <textarea
-        v-model="input"
-        rows="2"
-        class="max-h-24 min-h-0 flex-1 resize-none rounded-xl border border-input bg-background/85 px-3 py-2 text-xs leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-ring/35"
-        placeholder="问问行程、预算或目的地…"
-        aria-label="发送给 AI 旅行助手的消息"
-        @compositionstart="composing = true"
-        @compositionend="composing = false"
-        @keydown="onInputKeydown"
-      />
-      <Button v-if="agent.streaming" variant="outline" size="sm" class="h-9 px-2.5" title="停止生成" aria-label="停止生成" @click="agent.stop()">
-        <Square class="h-3.5 w-3.5" />
-      </Button>
-      <Button v-else size="sm" class="h-9 px-2.5" :disabled="!input.trim()" title="发送消息" aria-label="发送消息" @click="send">
-        <Send class="h-3.5 w-3.5" />
-      </Button>
+    <div class="border-t border-border/80 bg-card/90 p-3">
+      <div v-if="agent.attachments.length" class="mb-2 flex flex-wrap gap-1.5">
+        <span
+          v-for="item in agent.attachments"
+          :key="item.id"
+          class="inline-flex max-w-[160px] items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] text-muted-foreground"
+          :title="item.filename"
+        >
+          <span class="truncate">{{ item.filename }}</span>
+          <button class="shrink-0 rounded-full p-0.5 hover:bg-muted" title="移除图片" @click="agent.removeAttachment(item.id)">
+            <X class="h-2.5 w-2.5" />
+          </button>
+        </span>
+      </div>
+      <div class="flex items-end gap-2">
+        <input
+          ref="fileInput"
+          type="file"
+          accept="image/*"
+          multiple
+          class="hidden"
+          @change="onPickFiles"
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          class="h-9 px-2.5"
+          :disabled="uploading || agent.streaming"
+          title="上传图片，用于发布旅途瞬间"
+          aria-label="上传图片"
+          @click="fileInput?.click()"
+        >
+          <Loader2 v-if="uploading" class="h-3.5 w-3.5 animate-spin" />
+          <Paperclip v-else class="h-3.5 w-3.5" />
+        </Button>
+        <textarea
+          v-model="input"
+          rows="2"
+          class="max-h-24 min-h-0 flex-1 resize-none rounded-xl border border-input bg-background/85 px-3 py-2 text-xs leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-primary/45 focus-visible:ring-2 focus-visible:ring-ring/35"
+          placeholder="问问行程、预算或目的地…"
+          aria-label="发送给 AI 旅行助手的消息"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+          @keydown="onInputKeydown"
+        />
+        <Button v-if="agent.streaming" variant="outline" size="sm" class="h-9 px-2.5" title="停止生成" aria-label="停止生成" @click="agent.stop()">
+          <Square class="h-3.5 w-3.5" />
+        </Button>
+        <Button v-else size="sm" class="h-9 px-2.5" :disabled="!input.trim()" title="发送消息" aria-label="发送消息" @click="send">
+          <Send class="h-3.5 w-3.5" />
+        </Button>
+      </div>
     </div>
   </div>
 </template>

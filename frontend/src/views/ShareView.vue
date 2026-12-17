@@ -77,6 +77,16 @@ interface PlanItemShare {
   lng: number | null
   lat: number | null
   coord_system: string | null
+  address: string | null
+  start_time: string | null
+  end_time: string | null
+}
+/** 行程日：每日行程按它分组，保证与行程页的天序一致。 */
+interface ShareDay {
+  id: string
+  day_index: number
+  date: string | null
+  title: string | null
 }
 interface ShareMapConfig {
   providerId: string
@@ -94,6 +104,7 @@ interface ShareSnapshot {
   packing: PackingGroup[]
   expenses: Expense[] | null
   moments: Moment[]
+  trip_days: ShareDay[]
   plan_items: PlanItemShare[]
   map: ShareMapConfig | null
   generated_at: string
@@ -112,6 +123,8 @@ const mapContainer = ref<HTMLElement | null>(null)
 const mapError = ref('')
 let shareMap: MlMap | null = null
 let shareMarkers: MlMarker[] = []
+/** 容器尺寸变化（首屏布局抖动 / 旋转屏幕）后重算画布，避免地图空白。 */
+let shareResizeObserver: ResizeObserver | null = null
 
 /** 把分享返回的 plan_items 归一化为 WGS84 OverlayMarker（与 MapPane 共用 toWgs84Auto 入口）。 */
 const locatedItems = computed<OverlayMarker[]>(() => {
@@ -130,6 +143,45 @@ const locatedItems = computed<OverlayMarker[]>(() => {
     })
 })
 const hasMap = computed(() => Boolean(data.value?.map) && locatedItems.value.length > 0)
+
+/** 每日行程：按行程日的天序分组，未挂到行程日的条目统一落到末尾「待规划」。
+ *  条目是否带坐标与是否展示无关 —— 无坐标的地点在列表里照常出现。 */
+interface ItineraryGroup extends ShareDay {
+  items: PlanItemShare[]
+}
+const itineraryGroups = computed<ItineraryGroup[]>(() => {
+  const d = data.value
+  if (!d) return []
+  const days = d.trip_days ?? []
+  const known = new Set(days.map((day) => day.id))
+  const grouped = new Map<string, PlanItemShare[]>()
+  const loose: PlanItemShare[] = []
+  for (const item of d.plan_items ?? []) {
+    if (item.day_id && known.has(item.day_id)) {
+      const list = grouped.get(item.day_id) ?? []
+      list.push(item)
+      grouped.set(item.day_id, list)
+    } else {
+      loose.push(item)
+    }
+  }
+  const groups: ItineraryGroup[] = days
+    .map((day) => ({ ...day, items: grouped.get(day.id) ?? [] }))
+    .filter((day) => day.items.length > 0)
+  if (loose.length) {
+    groups.push({ id: 'unplanned', day_index: 0, date: null, title: '待规划', items: loose })
+  }
+  return groups
+})
+const hasItinerary = computed(() => itineraryGroups.value.length > 0)
+
+/** 条目时间是 ISO 时间戳，只展示到分钟；无时间则不占位。 */
+function formatItemTime(v: string | null): string {
+  if (!v) return ''
+  const [datePart, timePart] = v.replace('T', ' ').split(' ')
+  const hhmm = (timePart || '').slice(0, 5)
+  return datePart && hhmm ? hhmm : ''
+}
 
 const statusLabel: Record<string, string> = {
   planned: '计划中', ongoing: '进行中', completed: '已完成', archived: '已归档',
@@ -237,6 +289,8 @@ function fitShareMap(pts: OverlayMarker[], coord: CoordSystem): void {
 }
 
 function disposeShareMap(): void {
+  shareResizeObserver?.disconnect()
+  shareResizeObserver = null
   for (const mk of shareMarkers) mk.remove()
   shareMarkers = []
   if (shareMap) {
@@ -248,6 +302,7 @@ function disposeShareMap(): void {
 /** 数据就绪后初始化地图：路线 source 与 marker 共用同一个底图 coord。 */
 function initShareMap(): void {
   disposeShareMap()
+  mapError.value = ''
   const d = data.value
   if (!mapContainer.value || !d || !d.map) return
   const pts = locatedItems.value
@@ -268,8 +323,14 @@ function initShareMap(): void {
       ensureRouteLayers(shareMap, pts, coord)
       rebuildShareMarkers(pts, coord)
       fitShareMap(pts, coord)
+      // 首屏容器高度可能在初始化后才定下来，load 后强制重算一次画布
+      shareMap.resize()
     })
     shareMap.on('error', () => { /* 瓦片 404 等不阻塞使用 */ })
+    if (typeof ResizeObserver !== 'undefined' && mapContainer.value) {
+      shareResizeObserver = new ResizeObserver(() => shareMap?.resize())
+      shareResizeObserver.observe(mapContainer.value)
+    }
   } catch (e) {
     mapError.value = (e as Error)?.message || '地图初始化失败'
   }
@@ -278,14 +339,16 @@ function initShareMap(): void {
 onMounted(async () => {
   try {
     data.value = await api.get<ShareSnapshot>(`/share/${encodeURIComponent(token.value)}`)
-    await nextTick()
-    initShareMap()
   } catch {
     // 无论后端返回何种错误码，分享页统一给出该中文提示，不泄露细节
     error.value = '分享链接无效或已过期'
   } finally {
+    // 必须先结束加载态：正文（含地图容器）在 v-if="loading" 为真时并不渲染，
+    // 提前初始化会拿到 null 容器，表现为「地图区块在但画布始终空白」。
     loading.value = false
   }
+  await nextTick()
+  initShareMap()
 })
 
 onBeforeUnmount(() => {
@@ -359,6 +422,34 @@ onBeforeUnmount(() => {
               </span>
             </div>
           </div>
+        </section>
+
+        <!-- 每日行程：按行程日分组，无坐标的条目同样出现在列表里 -->
+        <section v-if="hasItinerary" class="space-y-3">
+          <h2 class="flex items-center gap-2 text-sm font-semibold"><CalendarDays class="h-4 w-4 text-primary" /> 每日行程</h2>
+          <article
+            v-for="g in itineraryGroups"
+            :key="g.id"
+            class="rounded-lg border border-border bg-card p-3.5 shadow-sm"
+          >
+            <div class="mb-2 flex flex-wrap items-baseline gap-2 border-b border-border pb-2">
+              <span class="text-sm font-semibold">{{ g.day_index ? `第 ${g.day_index} 天` : g.title }}</span>
+              <span v-if="g.day_index" class="text-[11px] text-muted-foreground">{{ formatDay(g.date) }}</span>
+              <span v-if="g.day_index && g.title" class="text-[11px] text-muted-foreground">· {{ g.title }}</span>
+              <span class="ml-auto text-[11px] text-muted-foreground">{{ g.items.length }} 项</span>
+            </div>
+            <ol class="space-y-2">
+              <li v-for="item in g.items" :key="item.id" class="flex gap-2.5">
+                <span class="w-10 shrink-0 pt-0.5 text-right font-mono text-[11px] leading-5 text-muted-foreground">
+                  {{ formatItemTime(item.start_time) }}
+                </span>
+                <div class="min-w-0">
+                  <p class="truncate text-sm leading-5 text-foreground">{{ item.title || item.subtitle || '未命名安排' }}</p>
+                  <p v-if="item.address" class="truncate text-[11px] leading-4 text-muted-foreground">{{ item.address }}</p>
+                </div>
+              </li>
+            </ol>
+          </article>
         </section>
 
         <!-- 交通 -->
@@ -484,7 +575,7 @@ onBeforeUnmount(() => {
 
         <!-- 全部分区都为空时的兜底 -->
         <div
-          v-if="!hasMap && !data.transports?.length && !data.bookings?.length && !hasPacking() && data.expenses === null && !hasMoments()"
+          v-if="!hasMap && !hasItinerary && !data.transports?.length && !data.bookings?.length && !hasPacking() && data.expenses === null && !hasMoments()"
           class="rounded-lg border border-dashed border-border bg-card/50 px-6 py-10 text-center"
         >
           <ImageIcon class="mx-auto mb-2 h-7 w-7 text-muted-foreground" />

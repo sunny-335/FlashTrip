@@ -16,33 +16,97 @@ const WRITE_DOMAINS: Record<string, string> = {
   create_booking: 'booking',
   set_moment_public: 'moment',
   delete_trip: 'trip',
+  create_trip: 'trip',
+  update_trip: 'trip',
+  archive_trip: 'trip',
+  create_trip_day: 'plan',
+  update_trip_day: 'plan',
+  delete_trip_day: 'plan',
+  update_plan_item: 'plan',
+  delete_plan_item: 'plan',
+  create_moment: 'moment',
+  update_moment: 'moment',
+  delete_moment: 'moment',
+  update_budget: 'budget',
+  create_invite: 'member',
+  revoke_invite: 'member',
+  update_member_permissions: 'member',
+  remove_member: 'member',
+  create_share: 'share',
+  revoke_share: 'share',
 }
 
 /** 工具中文标签：面板清单与工具卡片共用，避免直接把英文工具名暴露给用户。 */
 export const TOOL_LABELS: Record<string, string> = {
   list_trips: '列出行程',
+  get_trip: '读取行程详情',
   get_plan: '读取行程安排',
   get_trip_days: '读取行程日',
+  get_plan_conflicts: '检查时间冲突',
+  get_plan_route: '读取地图路线',
   get_expenses: '读取费用',
+  get_budget: '读取预算',
   search_poi: '搜索地点',
   get_bookings: '读取预订',
   get_transports: '读取交通',
   get_packing: '读取行李清单',
   get_moments: '读取旅途瞬间',
+  get_trip_attachments: '读取附件',
   get_shares: '读取分享链接',
+  list_members: '读取成员',
+  list_invites: '读取邀请',
+  get_ai_config: '读取 AI 配置',
+  get_reminder_config: '读取提醒配置',
   get_weather: '查询天气',
-  add_plan_item: '新增行程条目',
-  move_plan_item: '移动行程条目',
-  create_booking: '新增预订',
+  create_trip: '新建行程',
+  update_trip: '修改行程',
+  archive_trip: '归档行程',
   delete_trip: '删除行程',
+  create_trip_day: '新增行程日',
+  update_trip_day: '修改行程日',
+  delete_trip_day: '删除行程日',
+  add_plan_item: '新增行程条目',
+  update_plan_item: '修改行程条目',
+  delete_plan_item: '删除行程条目',
+  move_plan_item: '移动行程条目',
   rearrange_plan_times: '重排计划时间',
+  create_booking: '新增预订',
+  create_invite: '创建邀请',
+  revoke_invite: '撤销邀请',
+  update_member_permissions: '设置成员权限',
+  remove_member: '移除成员',
+  create_moment: '发布旅途瞬间',
+  update_moment: '修改旅途瞬间',
+  delete_moment: '删除旅途瞬间',
   set_moment_public: '设置瞬间公开',
+  create_share: '创建分享链接',
+  revoke_share: '撤销分享链接',
+  update_budget: '设置预算',
   create_expense: '新增费用',
+  update_reminder_config: '设置提醒',
+  send_trip_reminder: '发送行程提醒',
+  update_ai_tools_config: '设置 AI 工具',
+}
+
+/** 破坏性 / 对外可见工具：确认卡上要求用户明确回答「是」，后端要求 confirm=yes。
+ *  与后端 is_destructive 对齐：只保留对外公开（公开分享、把瞬间设为公开）与批量修改
+ *  （批量重排时间、重设权限矩阵）。set_moment_public 按方向判定，改回私有不算破坏性，
+ *  故实际以每次调用回传的 destructive 为准，这里只作为缺省兜底。 */
+export const DESTRUCTIVE_TOOL_LABELS: Record<string, string> = {
+  set_moment_public: '公开旅途瞬间',
+  create_share: '创建公开分享链接',
+  rearrange_plan_times: '批量重排计划时间',
+  update_member_permissions: '重设成员权限',
 }
 
 /** 取工具中文标签；后端新增工具时回退原名，不影响展示。 */
 export function toolLabel(name: string): string {
   return TOOL_LABELS[name] ?? name
+}
+
+/** 是否需要「是/否」确认：对外公开或批量修改才需要，后端校验 confirm=yes。 */
+export function isDestructive(name: string): boolean {
+  return Boolean(DESTRUCTIVE_TOOL_LABELS[name])
 }
 
 export type ToolCallStatus = 'running' | 'pending' | 'done' | 'cancelled' | 'error'
@@ -53,6 +117,8 @@ export interface ToolCall {
   arguments: Record<string, unknown>
   needConfirm: boolean
   permission?: string | null
+  /** 本次调用是否需要用户回答「是」：后端 is_destructive 的结果，未回传时按工具名兜底。 */
+  destructive?: boolean
   message?: string
   status: ToolCallStatus
   result?: unknown
@@ -76,6 +142,14 @@ export interface ConversationItem {
   updated_at?: string
 }
 
+/** 本轮随消息上传的附件：上传成功后才加入，随 /ai/chat 请求体传给后端注入工具上下文。 */
+export interface AgentAttachment {
+  id: string
+  filename: string
+  mime?: string | null
+  size?: number
+}
+
 interface DeltaData { delta?: string; content?: string; notice?: string }
 interface ToolCallData {
   toolCallId?: string
@@ -83,6 +157,7 @@ interface ToolCallData {
   arguments?: Record<string, unknown> | string
   needConfirm?: boolean
   permission?: string | null
+  destructive?: boolean
   message?: string
   confirmed?: boolean
 }
@@ -118,6 +193,8 @@ export const useAgentStore = defineStore('agent', () => {
   const error = ref('')
   /** 最近一轮对话关联的行程 id：写工具完成后用它重载行程看板。 */
   const lastTripId = ref('')
+  /** 本轮对话待发送的已上传附件（图片等），发送时随请求体传给后端。 */
+  const attachments = ref<AgentAttachment[]>([])
   let controller: AbortController | null = null
   /** 合并多次连续写完成后的行程看板重载，避免请求风暴。 */
   let planReloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -155,6 +232,7 @@ export const useAgentStore = defineStore('agent', () => {
       // 写标记一旦置真不再被后续事件（如确认回传的 needConfirm:false）覆盖
       if (data.needConfirm === true) existing.wasWrite = true
       if (data.permission) existing.permission = data.permission
+      if (data.destructive !== undefined) existing.destructive = data.destructive
       if (data.message) existing.message = data.message
       return existing
     }
@@ -165,6 +243,7 @@ export const useAgentStore = defineStore('agent', () => {
       arguments: parseArgs(data.arguments),
       needConfirm: Boolean(data.needConfirm),
       permission: data.permission ?? null,
+      destructive: data.destructive,
       message: data.message,
       status,
       wasWrite: Boolean(data.needConfirm),
@@ -275,7 +354,7 @@ export const useAgentStore = defineStore('agent', () => {
     }
   }
 
-  /** 组装 /ai/chat 请求体公共字段：对话 + 会话 + 页面上下文 + 动态模型。 */
+  /** 组装 /ai/chat 请求体公共字段：对话 + 会话 + 页面上下文 + 动态模型 + 附件。 */
   function baseBody(context: Record<string, unknown>): Record<string, unknown> {
     const tid = context?.trip_id
     if (tid) lastTripId.value = String(tid)
@@ -284,6 +363,7 @@ export const useAgentStore = defineStore('agent', () => {
       conversation_id: conversationId.value || undefined,
       context,
       ...context,
+      ...(attachments.value.length ? { attachments: attachments.value } : {}),
       ...(provider.value ? { provider: provider.value } : {}),
       ...(model.value ? { model: model.value } : {}),
     }
@@ -307,6 +387,20 @@ export const useAgentStore = defineStore('agent', () => {
     if (!content || streaming.value) return
     messages.value.push({ id: nextId(), role: 'user', content })
     start(baseBody(context))
+    // 附件已随本轮请求注入；下一轮如需再次发布，由用户重新上传，避免陈旧 id 被误用
+    attachments.value = []
+  }
+
+  function addAttachment(item: AgentAttachment): void {
+    if (!attachments.value.some((a) => a.id === item.id)) attachments.value.push(item)
+  }
+
+  function removeAttachment(id: string): void {
+    attachments.value = attachments.value.filter((a) => a.id !== id)
+  }
+
+  function clearAttachments(): void {
+    attachments.value = []
   }
 
   /** 用户点「确认」：把写工具以 confirmToolCalls 回传 /ai/chat，后端走同一套权限校验执行。 */
@@ -320,8 +414,11 @@ export const useAgentStore = defineStore('agent', () => {
       confirmToolCalls: calls.map((c) => ({
         toolCallId: c.toolCallId,
         name: c.name,
-        // 删除行程是危险操作，必须回传 confirm:"yes" 后端才会执行
-        arguments: c.name === 'delete_trip' ? { ...c.arguments, confirm: 'yes' } : c.arguments,
+        // 对外公开 / 批量修改必须回传 confirm:"yes"，后端校验后才会执行；
+        // 以每次调用回传的 destructive 为准（set_moment_public 仅公开方向需要）
+        arguments: (c.destructive ?? isDestructive(c.name))
+          ? { ...c.arguments, confirm: 'yes' }
+          : c.arguments,
       })),
     })
   }
@@ -350,6 +447,7 @@ export const useAgentStore = defineStore('agent', () => {
     streamBuffer.value = ''
     error.value = ''
     streaming.value = false
+    attachments.value = []
   }
 
   /** 设置本轮对话使用的供应商与模型（来自动态 /ai/models，不硬编码）。 */
@@ -443,8 +541,9 @@ export const useAgentStore = defineStore('agent', () => {
 
   return {
     conversationId, conversations, provider, model,
-    messages, pendingCalls, streaming, streamBuffer, error,
+    messages, pendingCalls, streaming, streamBuffer, error, attachments,
     send, confirm, cancel, stop, reset, setModel,
+    addAttachment, removeAttachment, clearAttachments,
     loadConversations, openConversation, renameConversation, deleteConversation, newConversation,
   }
 })

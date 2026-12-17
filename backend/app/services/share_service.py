@@ -19,7 +19,7 @@ from app.models.packing import PackingItem, PackingList
 from app.models.plan import PlanItem
 from app.models.share import ShareLink
 from app.models.transport import Transport
-from app.models.trip import Trip
+from app.models.trip import Trip, TripDay
 from app.services.map.provider_registry import share_map_config
 
 _TRIP_FIELDS = ("id", "title", "destination", "start_date", "end_date", "status", "cover_url")
@@ -27,8 +27,13 @@ _TRANSPORT_FIELDS = ("id", "mode", "from_name", "to_name", "depart_at", "arrive_
 _BOOKING_FIELDS = ("id", "type", "vendor", "holder", "start_at", "end_at", "status", "note")
 _EXPENSE_FIELDS = ("id", "category", "amount", "currency", "occurred_at", "note")
 _MOMENT_FIELDS = ("id", "content", "mood", "lng", "lat", "taken_at", "media_json")
-# 路线/标记渲染：坐标恒为入库值（WGS84 或带 coord_system 标记），前端按底图坐标系转换
-_PLAN_ITEM_FIELDS = ("id", "title", "subtitle", "type", "day_id", "sort_key", "lng", "lat", "coord_system")
+# 每日行程 + 路线标记：条目全量下发（无坐标的条目也要出现在每日行程里），
+# 坐标恒为入库值（WGS84 或带 coord_system 标记），前端按底图坐标系转换。
+_PLAN_ITEM_FIELDS = (
+    "id", "title", "subtitle", "type", "day_id", "sort_key", "lng", "lat", "coord_system",
+    "address", "start_time", "end_time", "bucket",
+)
+_DAY_FIELDS = ("id", "day_index", "date", "title")
 
 
 def _utc_naive() -> datetime:
@@ -164,28 +169,36 @@ def _moment_rows(db, trip_id: str) -> list[dict]:
     return [_project(row, _MOMENT_FIELDS) for row in rows]
 
 
-def _plan_item_rows(db, trip_id: str) -> list[dict]:
-    """带坐标的计划项（分享页路线折线与地点标记渲染用）。
+def _day_rows(db, trip_id: str) -> list[dict]:
+    """按天序返回行程日：分享页「每日行程」分组用（不含备注/天气等内部字段）。"""
+    days = (
+        db.query(TripDay)
+        .filter(TripDay.trip_id == trip_id, TripDay.deleted_at.is_(None))
+        .order_by(TripDay.day_index.asc())
+        .all()
+    )
+    return [_project(day, _DAY_FIELDS) for day in days]
 
-    仅取有 lng/lat 的项；按「天 + 排序键」排列，待规划池（day_id 为空）排末尾，
-    与行程页 MapPane 的连线顺序保持一致。坐标按入库原值返回（WGS84 或带
-    coord_system 标记），前端统一归一化后再按底图坐标系转换。
+
+def _plan_item_rows(db, trip_id: str) -> list[dict]:
+    """全部未删除的计划项（分享页「每日行程」与路线折线共用同一份数据）。
+
+    无坐标的条目（如「喝茶」「取行李」）必须一并返回，否则每日行程会缺项；
+    排序按「天序 + 排序键」，待规划池（day_id 为空）排末尾，与行程页 MapPane
+    的连线顺序保持一致。坐标按入库原值返回，前端统一归一化后再按底图坐标系转换。
     """
     rows = (
         db.query(PlanItem)
-        .filter(
-            PlanItem.trip_id == trip_id,
-            PlanItem.lng.isnot(None),
-            PlanItem.lat.isnot(None),
-        )
-        .order_by(
-            PlanItem.day_id.is_(None).asc(),
-            PlanItem.day_id.asc(),
-            PlanItem.sort_key.asc(),
-        )
+        .filter(PlanItem.trip_id == trip_id, PlanItem.deleted_at.is_(None))
         .all()
     )
-    return [_project(row, _PLAN_ITEM_FIELDS) for row in rows]
+    order = {day["id"]: index for index, day in enumerate(_day_rows(db, trip_id))}
+
+    def _key(row: Any) -> tuple[int, int, str]:
+        index = order.get(str(row.day_id or ""), -1)
+        return (0, index, str(row.sort_key or "")) if index >= 0 else (1, 0, str(row.sort_key or ""))
+
+    return [_project(row, _PLAN_ITEM_FIELDS) for row in sorted(rows, key=_key)]
 
 
 def _packing_rows(db, trip_id: str) -> list[dict]:
@@ -229,6 +242,8 @@ def public_view(db, token: str) -> dict:
         # include_expenses=False 时为 None，且整份视图不含金额字段
         "expenses": _expense_rows(db, link.trip_id) if link.include_expenses else None,
         "moments": _moment_rows(db, link.trip_id) if link.include_moments else [],
+        # 行程日在任何分享里都是核心内容：每日行程按它分组，地图按它排线
+        "trip_days": _day_rows(db, link.trip_id),
         # 路线与地点标记：始终公开（行程核心内容），坐标按入库原值返回
         "plan_items": _plan_item_rows(db, link.trip_id),
         # 公开底图配置：匿名可加载的瓦片 style + 坐标系，前端据此转换坐标绘制连线/标记
